@@ -18,12 +18,15 @@ export async function GET() {
   const byType = Object.fromEntries(
     acts.rows.map((r) => [r.type as string, { count: Number(r.n), gd: Math.round(Number(r.wei) / 1e18), ngn: Number(r.ngn) }]),
   )
+  // G$ circulation: every completed G$ movement, the same kinds the JaraTelemetry contract totals on Celo.
+  const moved = ['claim', 'deposit', 'ai', 'pay', 'refund', 'reward'].map((t) => byType[t]).filter(Boolean)
   return NextResponse.json({
     users: Number(users.rows[0].n),
     connectedUsers: Number(connected.rows[0].n),
     claims: byType.claim ?? { count: 0, gd: 0 },
     billsPaid: byType.pay ?? { count: 0, gd: 0, ngn: 0 },
     rewards: byType.reward ?? { count: 0, gd: 0 },
+    gdCirculation: { gd: moved.reduce((sum, t) => sum + t.gd, 0), movements: moved.reduce((sum, t) => sum + t.count, 0) },
     // Jara Streak campus bounty: players, runs and the longest streak.
     campusStreak,
     // Jara credit (giveaways spendable only in Jara): given out, and actually spent on Jara services.
