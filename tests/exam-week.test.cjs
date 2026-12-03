@@ -90,6 +90,19 @@ test('a quick paper has 5 questions at the same price per question as a full one
   assert.equal(readExamPaper(paperOf(7)), null)
 })
 
+test('new G$ is split in half between the airtime and AI jars, so a first claim covers a quick paper', async () => {
+  const chain = require('../src/lib/chain.ts')
+  const jars = require('../src/lib/jars.ts')
+  const { parseEther } = require('viem')
+  const s = await person()
+  await chain.mockDeposit(s.agentAddress, parseEther('117'))
+  await jars.syncJars(s)
+  const by = Object.fromEntries((await jars.getJars(s.id)).map((j) => [j.kind, Number(formatEther(j.balanceWei))]))
+  assert.equal(by.ai, 58.5)
+  assert.equal(by.airtime, 58.5)
+  assert.ok(by.ai >= EXAM_SIZES.quick.priceGd)
+})
+
 // ---------- Exam Week ----------
 
 async function paper(user, costGd, createdAt = Date.now()) {
