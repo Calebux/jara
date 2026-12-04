@@ -44,7 +44,7 @@ export function ExamWeekPanel({ initialCode, inviteLink }: { initialCode: string
       <div className="p-6 sm:p-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs font-bold tracking-[0.16em] text-crest uppercase">
-            {state.phase === 'live' ? '● Live now' : state.phase === 'soon' ? 'Starts soon' : 'Ended'} · Exam Week
+            {state.phase === 'live' ? '● Live now' : state.phase === 'soon' ? 'Starts soon' : 'Ended'} · Exam Week{state.repeats ? ` ${state.week}` : ''}
           </p>
           <p className="text-xs text-cream/70">{state.phase === 'soon' ? `Starts ${dateLabel(state.startAt)}` : state.phase === 'live' ? `Ends ${dateLabel(state.endAt - 60_000)}` : 'Winners get Jara credit'}</p>
         </div>
@@ -52,6 +52,18 @@ export function ExamWeekPanel({ initialCode, inviteLink }: { initialCode: string
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-cream/80">
           Form a squad of up to {r.squadSize} friends. Every practice paper you finish earns points. Score {r.passPercent}% or more and get half your G$ back. Get them all right and it’s free.
         </p>
+
+        {state.lastWeek && state.lastWeek.winners.length > 0 && (
+          <div className="mt-4 rounded-2xl bg-cream/10 p-4 text-sm">
+            <p className="font-bold">Last week’s winners</p>
+            <p className="mt-1 text-cream/85">{state.lastWeek.winners.map((w) => `${w.rank}. ${w.name}`).join(' · ')}</p>
+            {state.lastWeek.mine && (
+              <p className="mt-1 font-semibold text-crest">
+                Your squad finished #{state.lastWeek.mine.rank}{state.lastWeek.mine.prizeGd > 0 ? `: G$ ${fmt(state.lastWeek.mine.prizeGd)} each in Jara credit` : ''}. Your squad carries on this week.
+              </p>
+            )}
+          </div>
+        )}
 
         {error && <p role="alert" className="mt-4 rounded-xl bg-[#fde8e2] p-3 text-sm font-semibold text-[#8a2a12]">{error}</p>}
 
@@ -129,7 +141,8 @@ export function ExamWeekPanel({ initialCode, inviteLink }: { initialCode: string
             <li>Squads have up to {r.squadSize} people. A squad joins the leaderboard once {r.minVerified} members have verified with GoodDollar.</li>
             <li>Every practice paper you finish during Exam Week earns {r.pointsPerCorrect} points per correct answer (first try only), plus {r.dayBonus} points for each day you practise.</li>
             <li>Score {r.passPercent}% or more: half the paper’s price comes back as Jara credit. All correct: the full price comes back. Up to {r.cashbacksPerDay} a day.</li>
-            <li>When Exam Week ends, every member of the top 3 squads gets G$ {fmt(r.prizesGd[0])} in Jara credit, and squads 4 to {r.prizesGd.length} get G$ {fmt(r.prizesGd[r.prizesGd.length - 1])} each. Credit pays for practice papers and other Jara services.</li>
+            {state.repeats && <li>A new Exam Week starts every Saturday. Your squad carries on with the same code; points start from zero.</li>}
+            <li>When the week ends, every member of the top 3 squads gets G$ {fmt(r.prizesGd[0])} in Jara credit, and squads 4 to {r.prizesGd.length} get G$ {fmt(r.prizesGd[r.prizesGd.length - 1])} each. Credit pays for practice papers and other Jara services.</li>
           </ul>
         )}
       </div>

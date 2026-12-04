@@ -13,8 +13,10 @@ import type { User } from './users'
 //   - Study pays back: a first finish at PASS_PERCENT or better returns half the paper's price as Jara
 //     credit; a perfect paper returns all of it. At most CASHBACKS_PER_DAY a day per person.
 //   - When the week ends, every member of the top squads gets Jara credit (PRIZES_GD by squad rank).
-// Credit can only be spent in Jara (credit.ts), so nothing here sends tokens. The dates and event id
-// can be overridden with EXAM_WEEK_ID, EXAM_WEEK_START_AT and EXAM_WEEK_END_AT; none are required.
+//   - It repeats every week, Saturday to Saturday (Lagos time), from 5 Dec 2026. Squads carry over to
+//     the next week with the same code; points start again from zero.
+// Credit can only be spent in Jara (credit.ts), so nothing here sends tokens. A one-off week can be set
+// with EXAM_WEEK_ID, EXAM_WEEK_START_AT and EXAM_WEEK_END_AT instead; none are required.
 
 export const SQUAD_SIZE = 5
 export const MIN_VERIFIED = 3
@@ -31,18 +33,65 @@ const time = (v: string | undefined, fallback: string) => {
   return Number.isFinite(t) ? t : Date.parse(fallback)
 }
 
-export function examWeekConfig() {
-  return {
-    eventId: process.env.EXAM_WEEK_ID || 'exam-week-1',
-    startAt: time(process.env.EXAM_WEEK_START_AT, '2026-12-05T00:00:00+01:00'),
-    endAt: time(process.env.EXAM_WEEK_END_AT, '2026-12-12T00:00:00+01:00'),
+export const WEEK_MS = 7 * 86_400_000
+const FIRST_WEEK_START = '2026-12-05T00:00:00+01:00'
+
+export interface ExamWeekConfig {
+  eventId: string
+  /** 1 for the first week, 2 for the next, … */
+  number: number
+  startAt: number
+  endAt: number
+  /** False for a one-off week set in the environment. */
+  repeats: boolean
+}
+
+/** The week that `now` falls in (or the first week, before it starts). */
+export function examWeekConfig(now = Date.now()): ExamWeekConfig {
+  if (process.env.EXAM_WEEK_START_AT || process.env.EXAM_WEEK_END_AT) {
+    const startAt = time(process.env.EXAM_WEEK_START_AT, FIRST_WEEK_START)
+    return { eventId: process.env.EXAM_WEEK_ID || 'exam-week-1', number: 1, startAt, endAt: time(process.env.EXAM_WEEK_END_AT, new Date(startAt + WEEK_MS).toISOString()), repeats: false }
   }
+  const first = Date.parse(FIRST_WEEK_START)
+  const n = Math.max(0, Math.floor((now - first) / WEEK_MS))
+  return { eventId: `exam-week-${n + 1}`, number: n + 1, startAt: first + n * WEEK_MS, endAt: first + (n + 1) * WEEK_MS, repeats: true }
+}
+
+/** The week before the current one, or null in the first week (or for a one-off week). */
+export function previousExamWeek(now = Date.now()): ExamWeekConfig | null {
+  const cfg = examWeekConfig(now)
+  return cfg.repeats && cfg.number > 1 ? examWeekConfig(cfg.startAt - 1) : null
 }
 
 export type ExamWeekPhase = 'soon' | 'live' | 'ended'
 export function examWeekPhase(now = Date.now()): ExamWeekPhase {
-  const c = examWeekConfig()
+  const c = examWeekConfig(now)
   return now < c.startAt ? 'soon' : now < c.endAt ? 'live' : 'ended'
+}
+
+/**
+ * Squads carry over from last week: same name, code and members, with points from zero. Runs once per
+ * week, on first use; safe to repeat (unique per week and code, one squad per person per week).
+ */
+const carried = new Set<string>()
+export async function carrySquadsForward(now = Date.now()): Promise<void> {
+  const cfg = examWeekConfig(now)
+  const prev = previousExamWeek(now)
+  if (!prev || carried.has(cfg.eventId) || now < cfg.startAt) return
+  await atomic(async (tx) => {
+    const squads = (await tx.execute({ sql: 'SELECT id, code, name, created_by FROM exam_squads WHERE event_id = ?', args: [prev.eventId] })).rows
+    for (const s of squads) {
+      const id = `${cfg.eventId}:${s.code}`
+      await tx.execute({ sql: 'INSERT OR IGNORE INTO exam_squads (id, event_id, code, name, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', args: [id, cfg.eventId, s.code, s.name, s.created_by, cfg.startAt] })
+      const squad = (await tx.execute({ sql: 'SELECT id FROM exam_squads WHERE event_id = ? AND code = ?', args: [cfg.eventId, s.code] })).rows[0]
+      await tx.execute({
+        sql: `INSERT OR IGNORE INTO exam_squad_members (event_id, user_id, squad_id, joined_at)
+              SELECT ?, user_id, ?, joined_at FROM exam_squad_members WHERE event_id = ? AND squad_id = ?`,
+        args: [cfg.eventId, squad.id, prev.eventId, s.id],
+      })
+    }
+  })
+  carried.add(cfg.eventId)
 }
 
 export class ExamWeekError extends Error {
@@ -68,6 +117,7 @@ function open() {
 
 export async function createSquad(user: User, rawName: unknown): Promise<string> {
   open()
+  await carrySquadsForward()
   const name = typeof rawName === 'string' ? rawName.trim().replace(/\s+/g, ' ').slice(0, 40) : ''
   if (name.length < 2) throw new ExamWeekError('Give your squad a name (at least 2 letters).')
   const { eventId } = examWeekConfig()
@@ -88,6 +138,7 @@ export async function joinSquad(user: User, rawCode: unknown): Promise<void> {
   open()
   const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') : ''
   if (!code) throw new ExamWeekError('Enter your squad’s code.')
+  await carrySquadsForward()
   const { eventId } = examWeekConfig()
   await atomic(async (tx) => {
     const squad = (await tx.execute({ sql: 'SELECT id FROM exam_squads WHERE code = ? AND event_id = ?', args: [code, eventId] })).rows[0]
@@ -105,6 +156,7 @@ export async function joinSquad(user: User, rawCode: unknown): Promise<void> {
 
 export async function leaveSquad(user: User): Promise<void> {
   open()
+  await carrySquadsForward()
   const { eventId } = examWeekConfig()
   await atomic(async (tx) => {
     const mine = (await tx.execute({ sql: 'SELECT squad_id FROM exam_squad_members WHERE event_id = ? AND user_id = ?', args: [eventId, user.id] })).rows[0]
@@ -124,7 +176,7 @@ export interface ExamWeekResult { points: number; cashbackGd: number }
  * Counts only papers bought and finished during the week. Safe to call more than once per paper.
  */
 export async function recordExamResult(userId: string, runId: number, score: number, questions: number, now = Date.now()): Promise<ExamWeekResult | null> {
-  const cfg = examWeekConfig()
+  const cfg = examWeekConfig(now)
   if (now < cfg.startAt || now >= cfg.endAt || questions <= 0) return null
   const paper = (await run("SELECT cost_gd, created_at FROM ai_runs WHERE id = ? AND user_id = ? AND tool = 'exam' AND demo = 0", [runId, userId])).rows[0]
   if (!paper || Number(paper.created_at) < cfg.startAt) return null
@@ -193,10 +245,17 @@ function ranked(squads: SquadRow[]) {
   return squads.filter((s) => s.eligible).sort((a, b) => b.points - a.points || a.name.localeCompare(b.name))
 }
 
+/** The week whose prizes are due: last week when weeks repeat, or the one-off week once it ends. */
+function weekToFinalize(now: number): ExamWeekConfig | null {
+  const cfg = examWeekConfig(now)
+  if (!cfg.repeats) return now >= cfg.endAt ? cfg : null
+  return previousExamWeek(now)
+}
+
 /** Pay the top squads once the week has ended. Idempotent: each member's prize is one credit entry. */
 export async function finalizeExamWeek(now = Date.now()): Promise<number> {
-  const cfg = examWeekConfig()
-  if (now < cfg.endAt) return 0
+  const cfg = weekToFinalize(now)
+  if (!cfg) return 0
   const top = ranked(await allSquads(cfg.eventId, now)).slice(0, PRIZES_GD.length)
   let paid = 0
   await atomic(async (tx) => {
@@ -211,10 +270,25 @@ export async function finalizeExamWeek(now = Date.now()): Promise<number> {
 }
 
 /** Everything the Exam Week screen shows. Public parts only: first names, never wallets or full names. */
+/** Last week's top squads and, if the viewer was in one, how it finished. */
+async function lastWeekResults(user: User | null, now: number) {
+  const prev = previousExamWeek(now)
+  if (!prev) return null
+  const board = ranked(await allSquads(prev.eventId, prev.endAt - 1))
+  const mine = user ? await squadOf(user.id, prev.eventId) : null
+  const myIndex = mine ? board.findIndex((s) => s.id === mine) : -1
+  return {
+    number: prev.number,
+    winners: board.slice(0, 3).filter((s) => s.points > 0).map((s, i) => ({ rank: i + 1, name: s.name, points: s.points, prizeGd: PRIZES_GD[i] })),
+    mine: myIndex >= 0 ? { rank: myIndex + 1, points: board[myIndex].points, prizeGd: board[myIndex].points > 0 ? PRIZES_GD[myIndex] ?? 0 : 0 } : null,
+  }
+}
+
 export async function examWeekState(user: User | null, now = Date.now()) {
-  const cfg = examWeekConfig()
+  const cfg = examWeekConfig(now)
   const phase = examWeekPhase(now)
-  if (phase === 'ended') await finalizeExamWeek(now).catch((err) => console.warn('[exam-week] finalize failed', err instanceof Error ? err.message : err))
+  await carrySquadsForward(now).catch((err) => console.warn('[exam-week] carry-over failed', err instanceof Error ? err.message : err))
+  await finalizeExamWeek(now).catch((err) => console.warn('[exam-week] finalize failed', err instanceof Error ? err.message : err))
   const squads = await allSquads(cfg.eventId, now)
   const board = ranked(squads)
   const mySquadId = user ? await squadOf(user.id, cfg.eventId) : null
@@ -223,6 +297,9 @@ export async function examWeekState(user: User | null, now = Date.now()) {
   const myScores = user ? (await run('SELECT COALESCE(SUM(points), 0) AS points, COUNT(*) AS papers, COUNT(DISTINCT day) AS days, COALESCE(SUM(cashback_gd), 0) AS cashback FROM exam_week_scores WHERE event_id = ? AND user_id = ?', [cfg.eventId, user.id])).rows[0] : null
   return {
     eventId: cfg.eventId,
+    week: cfg.number,
+    repeats: cfg.repeats,
+    lastWeek: await lastWeekResults(user, now),
     phase,
     startAt: cfg.startAt,
     endAt: cfg.endAt,

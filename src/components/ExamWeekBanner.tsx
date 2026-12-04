@@ -24,7 +24,7 @@ export function ExamWeekBanner() {
       : `Form a study squad, practise for your exams and win Jara credit. Score ${s.rules.passPercent}%+ and get G$ back.`
   return (
     <Link href="/app/exam" className="block overflow-hidden rounded-[1.75rem] bg-forest p-5 text-cream sm:p-6">
-      <p className="text-[11px] font-bold tracking-[0.14em] text-crest uppercase">{s.phase === 'live' ? '● Live now' : s.phase === 'soon' ? 'Coming this week' : 'Results'} · Exam Week</p>
+      <p className="text-[11px] font-bold tracking-[0.14em] text-crest uppercase">{s.phase === 'live' ? '● Live now' : s.phase === 'soon' ? 'Coming this week' : 'Results'} · Exam Week{s.repeats ? ` ${s.week}` : ''}</p>
       <p className="mt-1.5 text-xl leading-snug font-bold">📚 Study with your squad. Win together.</p>
       <p className="mt-1 text-sm leading-relaxed text-cream/80">{line}</p>
       <span className="mt-3 inline-block rounded-xl bg-mandarin px-4 py-2 text-sm font-bold text-white">{s.phase === 'ended' ? 'See results' : squad ? 'Practise now' : 'Join Exam Week'} →</span>

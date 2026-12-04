@@ -251,10 +251,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS exam_squads (
     id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL,
-    code TEXT NOT NULL UNIQUE,
+    code TEXT NOT NULL,
     name TEXT NOT NULL,
     created_by TEXT NOT NULL REFERENCES users (id),
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    UNIQUE (event_id, code)
   )`,
   `CREATE TABLE IF NOT EXISTS exam_squad_members (
     event_id TEXT NOT NULL,
@@ -276,6 +277,14 @@ const SCHEMA = [
     submitted_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS exam_week_scores_user_idx ON exam_week_scores (event_id, user_id)`,
+  // Exam Week Telegram reminders already sent (exam-week-reminders.ts): one per person, week and kind.
+  `CREATE TABLE IF NOT EXISTS exam_week_nudges (
+    event_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users (id),
+    kind TEXT NOT NULL,
+    sent_at INTEGER NOT NULL,
+    PRIMARY KEY (event_id, user_id, kind)
+  )`,
   // Winners, frozen once when the bounty closes, so a re-run pays the same people the same amount.
   `CREATE TABLE IF NOT EXISTS streak_prizes (
     event_id TEXT NOT NULL,
