@@ -1,23 +1,44 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
-import { erc20Abi, formatEther, getAddress, isAddress, isHash, parseEventLogs, type Address, type Hash } from 'viem'
+import { encodeFunctionData, erc20Abi, formatEther, getAddress, isAddress, isHash, keccak256, parseAbi, parseEventLogs, toBytes, type Address, type Hash, type Hex } from 'viem'
 import { NETWORK_INFO, detectNetwork, formatNgn, formatPhone, isNetwork, normalizePhone, type Network } from './catalog'
-import { CELOSCAN_TX, GD, publicClient, sendGdFromTreasury, treasuryAddress } from './chain'
+import { CELOSCAN_TX, GD, publicClient, sendGdFromTreasury, treasuryAddress, whitelistedRoot } from './chain'
 import { atomic, run } from './db'
 import { billPurchaseProblem, serverConfig, testNumbersAllowed } from './env'
 import { withMoneyLock } from './money-lock'
 import { gdForNgn } from './price'
 import { getProviderByName, getTopupProvider, type TopupResult } from './providers'
+import { createUser } from './users'
+import { accountForWallet } from './wallet-authorization'
 
 // Partner airtime (docs/partner-airtime.md). A partner app (first: GoodBuild) lets a person spend
-// G$ from their own wallet on Nigerian airtime without a Jara account:
-//   quote  -> the person's wallet sends exactly the quoted G$ to the treasury -> confirm with the tx hash
-//   -> Jara reads that transfer on Celo, then buys the airtime through the same provider as every bill.
+// G$ from their own wallet on Nigerian airtime, through Jara:
+//   quote -> the person's wallet approves G$ and calls JaraPartnerPay.pay(orderRef, amount), which sends
+//   the G$ to the treasury -> confirm with the tx hash -> Jara reads that order's Paid event on Celo,
+//   then buys the airtime through the same provider as every bill.
+// Only a Paid event for this exact order counts: a plain G$ transfer to the treasury never does, so no
+// other payment (an old bill, a transfer for something else) can be passed off as this order's.
+// A GoodDollar-verified buyer becomes a Jara user: the delivered order opens (or joins) the Jara account
+// of their verified wallet, which they can sign in to with that wallet.
 // Same rules as payBill: the provider reference is saved before the purchase is sent, an error or a
 // timeout stays pending (never a second purchase, never a guessed refund), and only a provider's
 // confirmed failure, or a payment that arrived after its quote expired, is refunded to the paying wallet.
 
 export const QUOTE_TTL_MS = 15 * 60_000
 const EXPIRE_UNPAID_AFTER_MS = 60 * 60_000
+
+export const partnerPayAbi = parseAbi([
+  'function pay(bytes32 orderId, uint256 amount)',
+  'event Paid(bytes32 indexed orderId, address indexed payer, uint256 amount)',
+])
+
+/** JaraPartnerPay (contracts/src/JaraPartnerPay.sol), or null when not deployed here. */
+export function partnerPayContract(): Address | null {
+  const a = process.env.PARTNER_PAY_CONTRACT ?? ''
+  return isAddress(a, { strict: false }) ? getAddress(a.toLowerCase()) : null
+}
+
+/** The order id as JaraPartnerPay sees it. */
+export const orderRefOf = (id: string): Hex => keccak256(toBytes(id))
 
 export type PartnerOrderStatus = 'quoted' | 'paid' | 'submitted' | 'done' | 'refund_pending' | 'refunded' | 'expired'
 
@@ -38,6 +59,7 @@ export interface PartnerOrder {
   outcome: TopupResult | null
   refundHash: string | null
   message: string | null
+  accountId: string | null
   createdAt: number
 }
 
@@ -80,24 +102,27 @@ function partnerDailyNgn(): number {
 
 // ---------- reading the payment ----------
 
-export interface Transfer { from: Address; to: Address; value: bigint }
+/** A JaraPartnerPay Paid event. */
+export interface Payment { contract: Address; orderRef: Hex; payer: Address; amount: bigint }
 
 /** Replaceable in tests. Returns null while the transaction isn't mined yet. */
 export const partnerChain = {
-  async readTransfers(hash: Hash): Promise<{ ok: boolean; transfers: Transfer[] } | null> {
+  async readPayments(hash: Hash): Promise<{ ok: boolean; payments: Payment[] } | null> {
     if (serverConfig().chain.mode === 'mock') {
+      // Demo mode: a simulated pay() call is a chain_transactions row whose intent names the order.
       const row = (await run('SELECT intent, status FROM chain_transactions WHERE hash = ?', [hash])).rows[0]
       if (!row) return null
-      const intent = JSON.parse(String(row.intent)) as { from: string | null; to: string; amount: string }
-      if (!intent.from) return { ok: true, transfers: [] }
-      return { ok: row.status === 'confirmed', transfers: [{ from: getAddress(intent.from), to: getAddress(intent.to), value: BigInt(intent.amount) }] }
+      const intent = JSON.parse(String(row.intent)) as { contract?: string; orderRef?: string; payer?: string; amount?: string }
+      if (!intent.contract || !intent.orderRef || !intent.payer || !intent.amount) return { ok: row.status === 'confirmed', payments: [] }
+      return { ok: row.status === 'confirmed', payments: [{ contract: getAddress(intent.contract), orderRef: intent.orderRef as Hex, payer: getAddress(intent.payer), amount: BigInt(intent.amount) }] }
     }
     const receipt = await publicClient().getTransactionReceipt({ hash }).catch(() => null)
     if (!receipt) return null
-    const logs = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: receipt.logs })
-      .filter((l) => l.address.toLowerCase() === GD.token.toLowerCase())
-    return { ok: receipt.status === 'success', transfers: logs.map((l) => ({ from: l.args.from, to: l.args.to, value: l.args.value })) }
+    const events = parseEventLogs({ abi: partnerPayAbi, eventName: 'Paid', logs: receipt.logs })
+    return { ok: receipt.status === 'success', payments: events.map((e) => ({ contract: getAddress(e.address), orderRef: e.args.orderId, payer: e.args.payer, amount: e.args.amount })) }
   },
+  /** The buyer's GoodDollar-verified root wallet, or null. Demo mode treats every payer as verified. */
+  rootOf: async (address: Address): Promise<Address | null> => (serverConfig().chain.mode === 'mock' ? address : whitelistedRoot(address)),
 }
 
 // ---------- orders ----------
@@ -120,6 +145,7 @@ function toOrder(r: Record<string, unknown>): PartnerOrder {
     outcome: r.outcome ? (JSON.parse(String(r.outcome)) as TopupResult) : null,
     refundHash: (r.refund_hash as string | null) ?? null,
     message: (r.message as string | null) ?? null,
+    accountId: (r.account_id as string | null) ?? null,
     createdAt: Number(r.created_at),
   }
 }
@@ -143,6 +169,7 @@ function lagosDayStart(now = Date.now()): number {
 export async function quotePartnerAirtime(partner: string, input: { phone?: unknown; network?: unknown; amountNgn?: unknown; payer?: unknown }): Promise<PartnerOrder> {
   const provider = getTopupProvider()
   if (billPurchaseProblem(provider.name)) throw new PartnerError('Airtime is not available right now.', 503)
+  if (!partnerPayContract()) throw new PartnerError('Partner payments are not set up yet.', 503)
   const phone = normalizePhone(typeof input.phone === 'string' ? input.phone : '', testNumbersAllowed())
   if (!phone) throw new PartnerError('Send a Nigerian phone number like 08031234567.')
   const network = (isNetwork(input.network) ? input.network : null) ?? detectNetwork(phone)
@@ -177,19 +204,22 @@ export async function confirmPartnerAirtime(partner: string, id: string, txHash:
   return withMoneyLock(`partner-order:${id}`, async () => {
     const order = await getPartnerOrder(partner, id)
     if (!order) throw new PartnerError('No such order.', 404)
-    if (order.status !== 'quoted') {
+    if (order.status !== 'quoted' && order.status !== 'expired') {
       if (order.txHash !== hash) throw new PartnerError('This order was already paid with another transaction.', 409)
       return advancePartnerOrder(order)
     }
-    if (order.expiresAt + EXPIRE_UNPAID_AFTER_MS < Date.now()) throw new PartnerError('This quote has expired. Ask for a new one.', 410)
+    const contract = partnerPayContract()
+    if (!contract) throw new PartnerError('Partner payments are not set up yet.', 503)
 
-    const read = await partnerChain.readTransfers(hash)
+    const read = await partnerChain.readPayments(hash)
     if (!read) throw new PartnerError('That transaction is not on Celo yet. Retry in a few seconds.', 409)
     if (!read.ok) throw new PartnerError('That transaction failed on Celo.')
-    const paid = read.transfers
-      .filter((t) => t.from.toLowerCase() === order.payer.toLowerCase() && t.to.toLowerCase() === order.treasury.toLowerCase())
-      .reduce((sum, t) => sum + t.value, 0n)
-    if (paid < BigInt(order.quoteWei)) throw new PartnerError(`That transaction did not send G$ ${formatEther(BigInt(order.quoteWei))} from ${order.payer} to ${order.treasury}.`)
+    // Only JaraPartnerPay's Paid event for this order, from the quoted wallet, counts.
+    const ref = orderRefOf(order.id)
+    const paid = read.payments
+      .filter((p) => p.contract === contract && p.orderRef.toLowerCase() === ref.toLowerCase() && p.payer.toLowerCase() === order.payer.toLowerCase())
+      .reduce((sum, p) => sum + p.amount, 0n)
+    if (paid < BigInt(order.quoteWei)) throw new PartnerError(`That transaction did not pay G$ ${formatEther(BigInt(order.quoteWei))} for this order from ${order.payer} through ${contract}.`)
 
     const late = Date.now() > order.expiresAt
     const provider = getTopupProvider()
@@ -197,12 +227,12 @@ export async function confirmPartnerAirtime(partner: string, id: string, txHash:
     const bound = await atomic(async (tx) => {
       const reused = (await tx.execute({ sql: 'SELECT id FROM partner_orders WHERE tx_hash = ?', args: [hash] })).rows[0]
       if (reused) return false
-      // Paid after the quote ran out, or bills switched off since: never deliver at a stale price or
-      // across money modes. The G$ goes back to the wallet that sent it.
+      // Paid after the quote ran out (even long after, once the order expired), or bills switched off
+      // since: never deliver at a stale price or across money modes. The G$ goes back to the wallet that sent it.
       const status = late || problem ? 'refund_pending' : 'paid'
       const message = late ? 'Paid after the quote expired; refunding.' : problem ? 'Airtime is unavailable; refunding.' : null
       await tx.execute({
-        sql: "UPDATE partner_orders SET tx_hash = ?, status = ?, provider = ?, reference = ?, message = ?, updated_at = ? WHERE id = ? AND status = 'quoted'",
+        sql: "UPDATE partner_orders SET tx_hash = ?, status = ?, provider = ?, reference = ?, message = ?, updated_at = ? WHERE id = ? AND status IN ('quoted', 'expired')",
         args: [hash, status, provider.name, provider.createReference(), message, Date.now(), id],
       })
       return true
@@ -243,6 +273,11 @@ export async function advancePartnerOrder(order: PartnerOrder): Promise<PartnerO
       await save(o.id, { status: 'refund_pending', message: 'The provider declined the airtime; refunding.' })
     }
     o = (await getPartnerOrder(o.partner, o.id))!
+    if (o.status === 'done' && o.accountId === null) {
+      // Not fatal: a lookup that fails now is retried by the minute cron.
+      await recordOnBuyerAccount(o).catch((err) => console.warn('[partner-airtime] account later', o.id, err instanceof Error ? err.message : 'error'))
+      o = (await getPartnerOrder(o.partner, o.id))!
+    }
     if (o.status === 'refund_pending') {
       try {
         const refund = await sendGdFromTreasury(o.payer, BigInt(o.quoteWei), `partner-refund:${o.id}`)
@@ -256,22 +291,68 @@ export async function advancePartnerOrder(order: PartnerOrder): Promise<PartnerO
   })
 }
 
+/**
+ * A delivered order makes its GoodDollar-verified buyer a Jara user: it is recorded as an airtime payment
+ * on the Jara account of their verified wallet, opening one (marked as joined via the partner) if they
+ * have none. They sign in to it later with that wallet, like anyone returning to Jara. A buyer whose
+ * wallet isn't verified gets no account (Jara accounts are for verified people); the order stands.
+ */
+async function recordOnBuyerAccount(o: PartnerOrder): Promise<void> {
+  const root = await partnerChain.rootOf(o.payer)
+  if (!root) {
+    await run("UPDATE partner_orders SET account_id = '', updated_at = ? WHERE id = ? AND account_id IS NULL", [Date.now(), o.id])
+    return
+  }
+  const wallet = root.toLowerCase()
+  const accountId = await withMoneyLock(`partner-account:${wallet}`, async () => {
+    const existing = (await accountForWallet(wallet)) ?? (await accountForWallet(o.payer.toLowerCase()))
+      // Someone who started Jara sign-up with this wallet but hasn't finished: their account, not a new one.
+      ?? ((await run('SELECT id FROM users WHERE lower(root_address) = ? ORDER BY created_at LIMIT 1', [wallet])).rows[0]?.id as string | undefined)
+    if (existing) return String(existing)
+    const user = await createUser()
+    await atomic(async (tx) => {
+      await tx.execute({ sql: 'UPDATE users SET root_address = ?, joined_via = ? WHERE id = ?', args: [getAddress(root), o.partner, user.id] })
+      await tx.execute({ sql: 'INSERT OR IGNORE INTO wallet_bindings(root_address, user_id) VALUES (?, ?)', args: [wallet, user.id] })
+    })
+    return user.id
+  })
+  await atomic(async (tx) => {
+    await tx.execute({
+      sql: `INSERT OR IGNORE INTO activity (user_id, type, jar, amount_wei, amount_ngn, tx_hash, status, title, detail, operation_id, created_at)
+        VALUES (?, 'pay', 'airtime', ?, ?, ?, 'done', ?, ?, ?, ?)`,
+      args: [accountId, o.quoteWei, o.amountNgn, o.txHash, `Bought ${formatNgn(o.amountNgn)} ${NETWORK_INFO[o.network].label} airtime for ${formatPhone(o.phone)}`,
+        `Through ${o.partner}, paid from your wallet`, `partner:${o.id}`, Date.now()],
+    })
+    await tx.execute({ sql: 'UPDATE partner_orders SET account_id = ?, updated_at = ? WHERE id = ? AND account_id IS NULL', args: [accountId, Date.now(), o.id] })
+  })
+}
+
 /** Cron: resume every paid order and close quotes nobody paid. */
 export async function settlePartnerOrders(): Promise<{ settled: number; stillPending: number }> {
   await run("UPDATE partner_orders SET status = 'expired', updated_at = ? WHERE status = 'quoted' AND expires_at < ?", [Date.now(), Date.now() - EXPIRE_UNPAID_AFTER_MS])
-  const rows = (await run("SELECT * FROM partner_orders WHERE status IN ('paid', 'submitted', 'refund_pending') ORDER BY created_at LIMIT 50")).rows
+  const rows = (await run("SELECT * FROM partner_orders WHERE status IN ('paid', 'submitted', 'refund_pending') OR (status = 'done' AND account_id IS NULL) ORDER BY created_at LIMIT 50")).rows
   let settled = 0
   let stillPending = 0
   for (const row of rows) {
     try {
       const o = await advancePartnerOrder(toOrder(row as unknown as Record<string, unknown>))
-      if (o.status === 'done' || o.status === 'refunded') settled++
+      if ((o.status === 'done' && o.accountId !== null) || o.status === 'refunded') settled++
       else stillPending++
     } catch {
       stillPending++
     }
   }
   return { settled, stillPending }
+}
+
+function payCalls(o: PartnerOrder) {
+  const contract = partnerPayContract()
+  if (!contract || o.status !== 'quoted') return []
+  const amount = BigInt(o.quoteWei)
+  return [
+    { to: GD.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [contract, amount] }) },
+    { to: contract, data: encodeFunctionData({ abi: partnerPayAbi, functionName: 'pay', args: [orderRefOf(o.id), amount] }) },
+  ]
 }
 
 /** What a partner sees. The phone number is masked. */
@@ -287,6 +368,10 @@ export function publicOrder(o: PartnerOrder) {
     payTo: o.treasury,
     payer: o.payer,
     token: GD.token,
+    // How to pay: the payer's wallet sends these two calls, in order (approve, then pay).
+    payContract: partnerPayContract(),
+    orderRef: orderRefOf(o.id),
+    calls: payCalls(o),
     expiresAt: new Date(o.expiresAt).toISOString(),
     txHash: o.txHash,
     refundHash: o.refundHash,

@@ -361,6 +361,10 @@ async function connect(): Promise<Client> {
     "ALTER TABLE payments ADD COLUMN credit_wei TEXT NOT NULL DEFAULT '0'",
     'CREATE UNIQUE INDEX IF NOT EXISTS activity_operation_idx ON activity(operation_id)',
     'CREATE INDEX IF NOT EXISTS streak_runs_open_idx ON streak_runs (event_id, finished_at, paid_at)',
+    // Accounts opened by a purchase through a partner app (e.g. 'goodbuild'), not a Jara sign-up.
+    'ALTER TABLE users ADD COLUMN joined_via TEXT',
+    // The Jara account a delivered partner order was recorded on ('' = buyer not GoodDollar-verified).
+    'ALTER TABLE partner_orders ADD COLUMN account_id TEXT',
   ]) {
     try {
       await client.execute(sql)
