@@ -1,6 +1,7 @@
 import { createPublicClient, createWalletClient, http, keccak256, parseAbi, toBytes, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { celo } from 'viem/chains'
+import { whitelistedRoot } from './chain'
 import { run } from './db'
 import { serverConfig } from './env'
 
@@ -67,6 +68,52 @@ async function pending(limit: number): Promise<{ id: string; entry: Entry }[]> {
     if (amount <= 0n) continue
     const id = `act:${r.id}`
     out.push({ id, entry: { user: r.agent_address as Address, kind: KIND[r.type as keyof typeof KIND], amount, ref: refOf(id, demo), demo } })
+  }
+  if (out.length >= limit) return out
+  out.push(...await partnerEntries(limit - out.length, demo))
+  return out
+}
+
+/**
+ * Airtime that partner apps sold through Jara (partner-airtime.ts), paid in G$ from their users' own
+ * wallets. Each delivered order is a bill payment, recorded against the buyer's verified GoodDollar root
+ * wallet (or the paying wallet if it has none). A buyer whose wallet is GoodDollar-verified and who has no
+ * Jara account yet is also recorded once as a new user, so they count with Jara's verified users.
+ * `rootOf` is replaceable in tests.
+ */
+export async function partnerEntries(limit: number, demo: boolean, rootOf: (a: Address) => Promise<Address | null> = whitelistedRoot): Promise<{ id: string; entry: Entry }[]> {
+  if (limit <= 0) return []
+  const exists = (await run("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'partner_orders'")).rows.length > 0
+  if (!exists) return []
+  const orders = await run(
+    `SELECT o.id, o.payer, o.quote_wei FROM partner_orders o
+     WHERE o.status = 'done' AND NOT EXISTS (SELECT 1 FROM telemetry_sent t WHERE t.id = 'partner:' || o.id)
+     ORDER BY o.created_at LIMIT ?`,
+    [limit],
+  )
+  const out: { id: string; entry: Entry }[] = []
+  const joining = new Set<string>()
+  for (const r of orders.rows) {
+    if (out.length >= limit) break
+    const payer = r.payer as Address
+    // An RPC hiccup leaves the order for the next run rather than recording it against the wrong wallet.
+    let root: Address | null
+    try { root = await rootOf(payer) } catch { continue }
+    const user = (root ?? payer).toLowerCase() as Address
+    if (root && !joining.has(user)) {
+      const joinId = `partner-join:${user}`
+      const known = await run(
+        `SELECT 1 FROM telemetry_sent WHERE id = ? UNION ALL SELECT 1 FROM users WHERE connected = 1 AND lower(root_address) = ? LIMIT 1`,
+        [joinId, user],
+      )
+      if (!known.rows.length) {
+        if (out.length + 2 > limit) break // keep the join and its purchase in the same batch
+        joining.add(user)
+        out.push({ id: joinId, entry: { user, kind: KIND.joined, amount: 0n, ref: refOf(joinId, demo), demo } })
+      }
+    }
+    const id = `partner:${r.id}`
+    out.push({ id, entry: { user, kind: KIND.pay, amount: BigInt(String(r.quote_wei)), ref: refOf(id, demo), demo } })
   }
   return out
 }
