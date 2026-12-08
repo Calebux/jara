@@ -44,8 +44,8 @@ async function json<T>(response: Response): Promise<T> {
   return data as T
 }
 
-/** Mounted with key=rootAddress so nothing carries over to another account. */
-export function FlowVote({ rootAddress }: { rootAddress: string }) {
+/** Mounted with key=rootAddress so nothing carries over to another account. onVoted runs once Jara has their votes. */
+export function FlowVote({ rootAddress, onVoted }: { rootAddress: string; onVoted?: () => void }) {
   const address = rootAddress.toLowerCase() as Address
   const [metadata, setMetadata] = useState<FlowMetadata | null>(null)
   const [snapshot, setSnapshot] = useState<FlowSnapshot | null>(null)
@@ -65,6 +65,8 @@ export function FlowVote({ rootAddress }: { rootAddress: string }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const mounted = useRef(true)
+  const votedRef = useRef(onVoted)
+  useEffect(() => { votedRef.current = onVoted }, [onVoted])
   const running = useRef(false)
 
   useEffect(() => {
@@ -83,6 +85,7 @@ export function FlowVote({ rootAddress }: { rootAddress: string }) {
     setSnapshot(state)
     setReview(null)
     const allocation = flowAllocation(state)
+    if (allocation.current > 0n) votedRef.current?.()
     // Everyone starts at the full 10 community votes (or whatever is left beside
     // their other allocations), including people who gave Jara fewer before.
     const start = allocation.maximum < DEFAULT_VOTES ? allocation.maximum : DEFAULT_VOTES
@@ -227,6 +230,7 @@ export function FlowVote({ rootAddress }: { rootAddress: string }) {
     setReview(null)
     if (receipt.status !== 'success') throw new Error('The vote transaction reverted. Refresh your ballot before retrying. A network fee may have been charged.')
     setConfirmed(receipt.transactionHash)
+    votedRef.current?.()
     setNotice('Your vote is confirmed on Celo. Thank you for supporting Jara! 💚')
     try { await refresh() } catch { setNotice('Your vote is confirmed on Celo. The latest ballot could not be refreshed yet.') }
   }

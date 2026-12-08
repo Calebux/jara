@@ -18,9 +18,10 @@ import { GoodCashCard } from './GoodCash'
 import { InviteReward, type InviteRewardState } from './InviteReward'
 import { DashboardNav, dashboardView, type DashboardView } from './DashboardNav'
 import { StreakBanner, type StreakBannerState } from './StreakBanner'
-import { ExamWeekBanner } from './ExamWeekBanner'
 import { DailyChallenge } from './DailyChallenge'
 import { FlowVote } from './FlowVote'
+import { AirtimeCampaignCard } from './AirtimeCampaign'
+import { campaignLiveByDefault, DAILY_NGN, WELCOME_NGN } from '@/lib/airtime-campaign-dates'
 import { fvReturn } from '@/lib/fv-return'
 import { RenewVerificationButton } from './RenewVerification'
 import type { ClaimHealth } from '@/lib/claim-health'
@@ -86,7 +87,7 @@ interface State {
     scout: { on: boolean; interests: string | null; lastAt: number | null; priceGd: number }
     verification: { expiresAt: number | null; daysLeft: number | null }
   }
-  snapshot: { jars: JarView[]; totalGd: number; freeGd: number; freeNgn: number; ngnPerGd: number; walletGd: number | null; gas: { celo: number; perTxCelo: number } | null; mode: 'wallet' | 'jar'; claimedGd: number; limitLeftGd: number; limitTotalGd: number; feesOwedGd: number; creditGd?: number }
+  snapshot: { jars: JarView[]; totalGd: number; freeGd: number; freeNgn: number; ngnPerGd: number; walletGd: number | null; gas: { celo: number; perTxCelo: number } | null; mode: 'wallet' | 'jar'; claimedGd: number; limitLeftGd: number; limitTotalGd: number; feesOwedGd: number; creditGd?: number; airtimeCreditGd?: number }
   activity: Activity[]
   messages: Msg[]
   campusStreak?: StreakBannerState
@@ -481,7 +482,7 @@ function Welcome({ onStart, refCode: refFromUrl }: { onStart: (s: State, provide
         <div className="mt-7 border-t border-ink/10 pt-5">
           <p className="text-xs font-bold tracking-wider text-ink/45 uppercase">Then we’ll help you</p>
           <ol className="mt-3 grid gap-3 text-sm text-ink/65">
-            {['Verify once on GoodDollar, if you haven’t', 'Approve daily claims and a spending limit', 'Choose your budgets and optional jobs'].map((step, i) => <li key={step} className="flex items-center gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#edf2e8] text-xs font-bold text-forest">{i + 1}</span>{step}</li>)}
+            {['Verify once on GoodDollar, if you haven’t', 'Vote for Jara and turn on G$', campaignLiveByDefault() ? `Get ₦${WELCOME_NGN} free airtime, then ₦${DAILY_NGN} every day you claim` : 'Choose your budgets and optional jobs'].map((step, i) => <li key={step} className="flex items-center gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#edf2e8] text-xs font-bold text-forest">{i + 1}</span>{step}</li>)}
           </ol>
           <p className="mt-5 text-xs leading-relaxed text-ink/50">Already started on Telegram? Open the setup link from the bot to continue with your account.</p>
         </div>
@@ -505,7 +506,17 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
   const [stage, setStage] = useState<string | null>(null)
   // Set when this wallet already belongs to another Jara account (new phone, cleared browser).
   const [linked, setLinked] = useState<string | null>(null)
-  const step = state.user.rootAddress ? 2 : 1
+  // After face verification: vote for Jara (skippable), then turn on G$. Remembered per wallet on this device.
+  const voteKey = state.user.rootAddress ? `jara:setup-vote:${state.user.rootAddress.toLowerCase()}` : ''
+  const [voteDone, setVoteDone] = useState(() => {
+    try { return Boolean(voteKey) && typeof window !== 'undefined' && localStorage.getItem(voteKey) === '1' } catch { return false }
+  })
+  const [voted, setVoted] = useState(false)
+  const finishVote = () => {
+    try { if (voteKey) localStorage.setItem(voteKey, '1') } catch { /* private browsing: it only skips a step */ }
+    setVoteDone(true)
+  }
+  const step = !state.user.rootAddress ? 1 : voteDone || mock ? 3 : 2
 
   const act = async (label: string, fn: () => Promise<void>) => {
     setBusy(label)
@@ -728,12 +739,24 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
         )}
       </Step>
 
-      <Step n={2} title="Let Jara claim for you" done={false} active={step === 2}>
-        {step === 2 && (
+      <Step n={2} title="Vote for Jara" done={step > 2} active={step === 2}>
+        {step === 2 ? (
+          <div className="grid gap-3">
+            <p className="font-medium text-ink/75">Jara is in the GoodBuilders program. Your free GoodDollar community votes help keep it running. Jara covers the network fee.</p>
+            <FlowVote key={state.user.rootAddress!} rootAddress={state.user.rootAddress!} onVoted={() => setVoted(true)} />
+            {voted
+              ? <button onClick={finishVote} className="app-button justify-center bg-forest text-cream hover:bg-forest-soft min-h-12 text-sm">Thank you! Continue <Icon name="arrow" className="h-4 w-4" /></button>
+              : <button onClick={finishVote} className="justify-self-center text-sm font-semibold text-ink/55 underline hover:text-forest">Skip for now</button>}
+          </div>
+        ) : step > 2 ? <p className="font-medium text-ink/60">{voted ? 'Thank you for supporting Jara 💚' : 'Done. You can vote any time from the Vote page.'}</p> : null}
+      </Step>
+
+      <Step n={3} title="Turn on G$" done={false} active={step === 3}>
+        {step === 3 && (
           <div className="grid gap-3">
             <p className="font-medium text-ink/75">
               {state.config.keylessAvailable || state.user.claimerAddress
-                ? 'Link your personal claim contract to GoodDollar. It sends every daily claim straight to your own wallet. Jara pays the claim network fee and holds no key for this contract. Spending is set up separately in your profile.'
+                ? 'One approval in your wallet turns on your free daily G$. It links your own claim contract to GoodDollar, so every claim goes straight to your wallet. Jara pays the network fee and never holds your keys.'
                 : `Link Jara to your GoodDollar account and optionally allow spending up to G$ ${gdFmt(state.config.limitGd)} for bills and AI. You can withdraw claimed G$ and cancel the spending limit any time.`}
             </p>
             <div className="rounded-xl border border-dashed border-ink/15 bg-[#f7f7f2] px-4 py-3">
@@ -788,9 +811,10 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
         )}
       </Step>
 
-      <Step n={3} title="Choose where Jara reaches you" done={false} active={false}>
-        <p className="font-medium text-ink/60">Right after connecting: keep everything in your browser, or add Telegram for morning updates. Your choice, and you can change it later.</p>
-      </Step>
+      <section className="rounded-[22px] border border-dashed border-mandarin/30 bg-[#fff6ec] p-5">
+        <p className="flex items-center gap-2 text-lg font-bold tracking-tight"><span aria-hidden="true">🎁</span> Then: your free ₦100 airtime</p>
+        <p className="mt-1 font-medium text-ink/60">As soon as G$ is on, send ₦100 airtime to your phone. After that, claim your G$ every day for ₦50 more airtime.</p>
+      </section>
     </main>
   )
 }
@@ -846,7 +870,8 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
   const [editing, setEditing] = useState<JarView | null>(null)
-  const [paying, setPaying] = useState(false)
+  // true opens the bill sheet; a number opens it on airtime for that many naira.
+  const [paying, setPaying] = useState<boolean | number>(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [lastSteps, setLastSteps] = useState<{ lane: Lane; text: string }[] | null>(null)
   const { snapshot: snap } = state
@@ -900,7 +925,17 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
         <div hidden={tab !== 'overview'}>
           <div className="overview-grid">
             <div className="grid min-w-0 content-start gap-6">
-              <ExamWeekBanner />
+              {!mock && (
+                <AirtimeCampaignCard
+                  savedPhone={snap.jars.find((j) => j.kind === 'airtime')?.details.phone ?? snap.jars.find((j) => j.kind === 'data')?.details.phone ?? ''}
+                  claimerActive={state.user.claimerActive}
+                  refreshKey={`${state.activity[0]?.id ?? 0}:${snap.airtimeCreditGd ?? 0}`}
+                  flash={flash}
+                  onChanged={async () => { try { setState(await api<State>('/api/session')) } catch { /* the next refresh catches up */ } }}
+                  onBuy={state.config.billsLive ? (amountNgn) => setPaying(amountNgn) : undefined}
+                  onTurnOn={onProfile}
+                />
+              )}
               <StreakBanner streak={state.campusStreak} />
               {!mock && state.user.claimerActive && <SelfClaimCard rootAddress={state.user.rootAddress} onClaimed={async (text) => { flash(text); try { setState(await api<State>('/api/session')) } catch { /* the next refresh catches up */ } }} />}
               <BalanceBar state={state} onProfile={onProfile} onPay={state.config.billsLive ? () => setPaying(true) : undefined} />
@@ -950,7 +985,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
 
       {mock && <DemoControls run={run} setState={setState} rate={snap.ngnPerGd} onRunAgent={runAgent} />}
 
-      {paying && <PayBillSheet state={state} setState={setState} flash={flash} onClose={() => setPaying(false)} onEditLight={() => { setPaying(false); setEditing(snap.jars.find((j) => j.kind === 'light') ?? null) }} />}
+      {paying !== false && <PayBillSheet state={state} setState={setState} flash={flash} initialAirtimeNgn={typeof paying === 'number' ? paying : undefined} onClose={() => setPaying(false)} onEditLight={() => { setPaying(false); setEditing(snap.jars.find((j) => j.kind === 'light') ?? null) }} />}
 
       {editing && (
         <JarSheet
@@ -2217,20 +2252,23 @@ function PayBillSheet({
   flash,
   onClose,
   onEditLight,
+  initialAirtimeNgn,
 }: {
   state: State
   setState: (s: State) => void
   flash: (t: string) => void
   onClose: () => void
   onEditLight: () => void
+  /** Open on airtime for this amount (the free airtime in the Airtime jar). */
+  initialAirtimeNgn?: number
 }) {
   const dialogRef = useSheetDialog(onClose)
   const jar = (k: BillKindUi) => state.snapshot.jars.find((j) => j.kind === k)!
   const savedPhone = jar('airtime').details.phone ?? jar('data').details.phone ?? ''
   const light = jar('light').details
   const [kind, setKind] = useState<BillKindUi>('airtime')
-  const [amount, setAmount] = useState<number>(100)
-  const [custom, setCustom] = useState('')
+  const [amount, setAmount] = useState<number>(initialAirtimeNgn && [100, 200, 500, 1000].includes(initialAirtimeNgn) ? initialAirtimeNgn : 100)
+  const [custom, setCustom] = useState(initialAirtimeNgn && ![100, 200, 500, 1000].includes(initialAirtimeNgn) ? String(initialAirtimeNgn) : '')
   const [phone, setPhone] = useState(savedPhone)
   const [network, setNetwork] = useState<string>(detectNetwork(savedPhone.replace(/\D/g, '')) ?? 'mtn')
   const [plans, setPlans] = useState<{ code: string; name: string; amountNgn: number }[] | null>(null)
