@@ -21,6 +21,7 @@ import { StreakBanner, type StreakBannerState } from './StreakBanner'
 import { DailyChallenge } from './DailyChallenge'
 import { FlowVote } from './FlowVote'
 import { AirtimeCampaignCard } from './AirtimeCampaign'
+import { RevoteCard } from './RevoteCard'
 import { campaignLiveByDefault, DAILY_NGN, WELCOME_NGN } from '@/lib/airtime-campaign-dates'
 import { fvReturn } from '@/lib/fv-return'
 import { RenewVerificationButton } from './RenewVerification'
@@ -849,6 +850,8 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
   const [editing, setEditing] = useState<JarView | null>(null)
   // true opens the bill sheet; a number opens it on airtime for that many naira.
   const [paying, setPaying] = useState<boolean | number>(false)
+  // The airtime card asks for a first vote itself; the revote card waits until it's done.
+  const [campaignAsksVote, setCampaignAsksVote] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [lastSteps, setLastSteps] = useState<{ lane: Lane; text: string }[] | null>(null)
   const { snapshot: snap } = state
@@ -902,6 +905,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
         <div hidden={tab !== 'overview'}>
           <div className="overview-grid">
             <div className="grid min-w-0 content-start gap-6">
+              {!mock && state.user.rootAddress && <RevoteCard rootAddress={state.user.rootAddress} hidden={campaignAsksVote} flash={flash} />}
               {!mock && (
                 <AirtimeCampaignCard
                   rootAddress={state.user.rootAddress}
@@ -912,6 +916,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
                   onChanged={async () => { try { setState(await api<State>('/api/session')) } catch { /* the next refresh catches up */ } }}
                   onBuy={state.config.billsLive ? (amountNgn) => setPaying(amountNgn) : undefined}
                   onTurnOn={onProfile}
+                  onAskingVote={setCampaignAsksVote}
                 />
               )}
               <StreakBanner streak={state.campusStreak} />

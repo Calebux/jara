@@ -19,7 +19,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 const day = (ms: number) => new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short' }).format(ms)
 
-export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, refreshKey, flash, onChanged, onBuy, onTurnOn }: {
+export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, refreshKey, flash, onChanged, onBuy, onTurnOn, onAskingVote }: {
   /** Their verified GoodDollar wallet, which votes. */
   rootAddress: string | null
   savedPhone: string
@@ -33,6 +33,8 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   onBuy?: (amountNgn: number) => void
   /** Where people who haven't turned on G$ yet go to do it. */
   onTurnOn: () => void
+  /** Whether this card is showing the vote step (so other vote prompts stay out of the way). */
+  onAskingVote?: (asking: boolean) => void
 }) {
   const [c, setC] = useState<CampaignState | null>(null)
   const [phone, setPhone] = useState(savedPhone)
@@ -50,6 +52,8 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
     }
   }, [load])
   useEffect(() => { void load() }, [load, refreshKey])
+  const askingVote = Boolean(c && c.phase === 'live' && !c.welcomeDone && c.open && c.voteRequired && rootAddress)
+  useEffect(() => { onAskingVote?.(askingVote) }, [askingVote, onAskingVote])
 
   if (!c) return null
   const credit = c.airtimeCreditNgn
