@@ -86,9 +86,9 @@ export function FlowVote({ rootAddress, onVoted }: { rootAddress: string; onVote
     setReview(null)
     const allocation = flowAllocation(state)
     if (allocation.current > 0n) votedRef.current?.()
-    // Everyone starts at the full 10 community votes (or whatever is left beside
-    // their other allocations), including people who gave Jara fewer before.
-    const start = allocation.maximum < DEFAULT_VOTES ? allocation.maximum : DEFAULT_VOTES
+    // Everyone starts at all the votes they can give Jara (10 for new voters, more once Flowstate
+    // raises returning voters' power), including people who gave Jara fewer before.
+    const start = allocation.maximum
     setAmount(start > 0n ? String(start) : '')
     return state
   }, [readSnapshot])

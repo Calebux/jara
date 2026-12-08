@@ -4,10 +4,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { readApiResponse } from '@/lib/api-response'
 import { NETWORKS, NETWORK_INFO, detectNetwork } from '@/lib/catalog'
 import type { CampaignState } from '@/lib/airtime-campaign'
+import { FlowVote } from './FlowVote'
 import { Icon } from './Icon'
 
-// The free airtime campaign card (lib/airtime-campaign.ts): ₦100 once, then ₦50 for every day the
-// person claims their own G$. The airtime waits in their Airtime jar as credit; buying it goes
+// The free airtime campaign card (lib/airtime-campaign.ts): vote for Jara, then ₦100 once, then ₦50
+// for every day the person claims their own G$. The airtime waits in their Airtime jar as credit; buying it goes
 // through /api/bills like any other airtime, and the credit pays.
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
@@ -18,7 +19,9 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 const day = (ms: number) => new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short' }).format(ms)
 
-export function AirtimeCampaignCard({ savedPhone, claimerActive, refreshKey, flash, onChanged, onBuy, onTurnOn }: {
+export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, refreshKey, flash, onChanged, onBuy, onTurnOn }: {
+  /** Their verified GoodDollar wallet, which votes. */
+  rootAddress: string | null
   savedPhone: string
   claimerActive: boolean
   /** Changes whenever the account might have changed (a claim, a payment), to reload the card. */
@@ -37,7 +40,15 @@ export function AirtimeCampaignCard({ savedPhone, claimerActive, refreshKey, fla
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
 
-  const load = useCallback(() => call<CampaignState>('/api/campaign').then(setC).catch(() => setC(null)), [])
+  const load = useCallback(() => call<CampaignState>('/api/campaign').then((next) => { setC(next); return next }).catch(() => { setC(null); return null }), [])
+  // A fresh vote can take a few seconds to show on the server's node: check again before giving up.
+  const afterVote = useCallback(async () => {
+    for (let i = 0; i < 5; i++) {
+      const next = await load()
+      if (!next?.voteRequired) return
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+    }
+  }, [load])
   useEffect(() => { void load() }, [load, refreshKey])
 
   if (!c) return null
@@ -76,12 +87,19 @@ export function AirtimeCampaignCard({ savedPhone, claimerActive, refreshKey, fla
       <div className="bg-[#fff6ec] px-5 py-4 sm:px-6">
         <p className="text-[11px] font-bold tracking-[0.14em] text-mandarin uppercase">Free airtime · until {day(c.endAt - 1)}</p>
         <h2 className="mt-1 flex items-center gap-2 text-xl font-bold tracking-tight"><span aria-hidden="true">🎁</span>
-          {!c.welcomeDone && c.phase === 'live' ? `Your free ₦${c.welcomeNgn} airtime is ready` : `₦${c.dailyNgn} airtime every day you claim`}
+          {!c.welcomeDone && c.phase === 'live' ? (c.voteRequired && c.open ? `Vote for Jara, get ₦${c.welcomeNgn} free airtime` : `Your free ₦${c.welcomeNgn} airtime is ready`) : `₦${c.dailyNgn} airtime every day you claim`}
         </h2>
       </div>
 
       <div className="grid gap-4 p-5 sm:p-6">
-        {!c.welcomeDone && c.phase === 'live' && (c.open ? (
+        {!c.welcomeDone && c.phase === 'live' && (!c.open ? (
+          <p className="text-sm text-ink/65">Today’s free airtime has all been given out. Check back soon.</p>
+        ) : c.voteRequired && rootAddress ? (
+          <div className="grid gap-2">
+            <p className="text-sm text-ink/65"><b>Step 1 of 2:</b> support Jara with all your free GoodBuilders votes. Voted before? You may have more votes now: renew with your full number. Jara covers the network fee, and your ₦{c.welcomeNgn} airtime unlocks as soon as your vote is confirmed.</p>
+            <FlowVote key={rootAddress} rootAddress={rootAddress} onVoted={() => void afterVote()} />
+          </div>
+        ) : (
           <div className="grid gap-3">
             <p className="text-sm text-ink/65">Send it to your phone now. It’s on Jara, no G$ needed.</p>
             <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
@@ -94,8 +112,6 @@ export function AirtimeCampaignCard({ savedPhone, claimerActive, refreshKey, fla
               {busy || `Send ₦${c.welcomeNgn} airtime`} {!busy && <Icon name="arrow" className="h-4 w-4" />}
             </button>
           </div>
-        ) : (
-          <p className="text-sm text-ink/65">Today’s free airtime has all been given out. Check back soon.</p>
         ))}
 
         {c.phase === 'live' && (c.welcomeDone || !c.open) && (

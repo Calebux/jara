@@ -482,7 +482,7 @@ function Welcome({ onStart, refCode: refFromUrl }: { onStart: (s: State, provide
         <div className="mt-7 border-t border-ink/10 pt-5">
           <p className="text-xs font-bold tracking-wider text-ink/45 uppercase">Then we’ll help you</p>
           <ol className="mt-3 grid gap-3 text-sm text-ink/65">
-            {['Verify once on GoodDollar, if you haven’t', 'Vote for Jara and turn on G$', campaignLiveByDefault() ? `Get ₦${WELCOME_NGN} free airtime, then ₦${DAILY_NGN} every day you claim` : 'Choose your budgets and optional jobs'].map((step, i) => <li key={step} className="flex items-center gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#edf2e8] text-xs font-bold text-forest">{i + 1}</span>{step}</li>)}
+            {['Verify once on GoodDollar, if you haven’t', 'Turn on G$ and vote for Jara', campaignLiveByDefault() ? `Get ₦${WELCOME_NGN} free airtime, then ₦${DAILY_NGN} every day you claim` : 'Choose your budgets and optional jobs'].map((step, i) => <li key={step} className="flex items-center gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#edf2e8] text-xs font-bold text-forest">{i + 1}</span>{step}</li>)}
           </ol>
           <p className="mt-5 text-xs leading-relaxed text-ink/50">Already started on Telegram? Open the setup link from the bot to continue with your account.</p>
         </div>
@@ -506,17 +506,7 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
   const [stage, setStage] = useState<string | null>(null)
   // Set when this wallet already belongs to another Jara account (new phone, cleared browser).
   const [linked, setLinked] = useState<string | null>(null)
-  // After face verification: vote for Jara (skippable), then turn on G$. Remembered per wallet on this device.
-  const voteKey = state.user.rootAddress ? `jara:setup-vote:${state.user.rootAddress.toLowerCase()}` : ''
-  const [voteDone, setVoteDone] = useState(() => {
-    try { return Boolean(voteKey) && typeof window !== 'undefined' && localStorage.getItem(voteKey) === '1' } catch { return false }
-  })
-  const [voted, setVoted] = useState(false)
-  const finishVote = () => {
-    try { if (voteKey) localStorage.setItem(voteKey, '1') } catch { /* private browsing: it only skips a step */ }
-    setVoteDone(true)
-  }
-  const step = !state.user.rootAddress ? 1 : voteDone || mock ? 3 : 2
+  const step = state.user.rootAddress ? 2 : 1
 
   const act = async (label: string, fn: () => Promise<void>) => {
     setBusy(label)
@@ -739,20 +729,8 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
         )}
       </Step>
 
-      <Step n={2} title="Vote for Jara" done={step > 2} active={step === 2}>
-        {step === 2 ? (
-          <div className="grid gap-3">
-            <p className="font-medium text-ink/75">Jara is in the GoodBuilders program. Your free GoodDollar community votes help keep it running. Jara covers the network fee.</p>
-            <FlowVote key={state.user.rootAddress!} rootAddress={state.user.rootAddress!} onVoted={() => setVoted(true)} />
-            {voted
-              ? <button onClick={finishVote} className="app-button justify-center bg-forest text-cream hover:bg-forest-soft min-h-12 text-sm">Thank you! Continue <Icon name="arrow" className="h-4 w-4" /></button>
-              : <button onClick={finishVote} className="justify-self-center text-sm font-semibold text-ink/55 underline hover:text-forest">Skip for now</button>}
-          </div>
-        ) : step > 2 ? <p className="font-medium text-ink/60">{voted ? 'Thank you for supporting Jara 💚' : 'Done. You can vote any time from the Vote page.'}</p> : null}
-      </Step>
-
-      <Step n={3} title="Turn on G$" done={false} active={step === 3}>
-        {step === 3 && (
+      <Step n={2} title="Turn on G$" done={false} active={step === 2}>
+        {step === 2 && (
           <div className="grid gap-3">
             <p className="font-medium text-ink/75">
               {state.config.keylessAvailable || state.user.claimerAddress
@@ -811,10 +789,9 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
         )}
       </Step>
 
-      <section className="rounded-[22px] border border-dashed border-mandarin/30 bg-[#fff6ec] p-5">
-        <p className="flex items-center gap-2 text-lg font-bold tracking-tight"><span aria-hidden="true">🎁</span> Then: your free ₦100 airtime</p>
-        <p className="mt-1 font-medium text-ink/60">As soon as G$ is on, send ₦100 airtime to your phone. After that, claim your G$ every day for ₦50 more airtime.</p>
-      </section>
+      <Step n={3} title="Vote for Jara, get free airtime" done={false} active={false}>
+        <p className="font-medium text-ink/60">Right after G$ is on: vote for Jara in the GoodBuilders council (free, Jara covers the fee), then send your 🎁 free ₦{WELCOME_NGN} airtime. After that, claim your G$ every day for ₦{DAILY_NGN} more.</p>
+      </Step>
     </main>
   )
 }
@@ -927,6 +904,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
             <div className="grid min-w-0 content-start gap-6">
               {!mock && (
                 <AirtimeCampaignCard
+                  rootAddress={state.user.rootAddress}
                   savedPhone={snap.jars.find((j) => j.kind === 'airtime')?.details.phone ?? snap.jars.find((j) => j.kind === 'data')?.details.phone ?? ''}
                   claimerActive={state.user.claimerActive}
                   refreshKey={`${state.activity[0]?.id ?? 0}:${snap.airtimeCreditGd ?? 0}`}

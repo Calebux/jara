@@ -19,6 +19,7 @@ const credit = require('../src/lib/credit.ts')
 const spend = require('../src/lib/spend.ts')
 const campaign = require('../src/lib/airtime-campaign.ts')
 const selfClaim = require('../src/lib/self-claim.ts')
+const flowstate = require('../src/lib/flowstate.ts')
 
 const price = require('../src/lib/price.ts')
 // GD_NGN_RATE 0.2: ₦1 = G$ 5 (plus the bill spread), and the campaign's 3% price buffer on top.
@@ -142,8 +143,13 @@ test('the campaign has dates, stops when the treasury can’t cover it, and hold
   }
 
   // Live mode: the budget is the treasury's G$ less unspent credit and the reserve.
-  const [short, funded] = [await person(), await person()]
+  const [short, funded, voter] = [await person(), await person(), await person()]
   const realBalance = chain.gdBalance
+  const realSnapshot = flowstate.readFlowSnapshot
+  const JARA = flowstate.PROJECT_RECIPIENT
+  const snapshot = (over) => ({ votingPower: 10n, votes: [], maxSpread: 10, verified: true, recipientActive: true, ...over })
+  let ballot = snapshot({ votes: [{ recipient: JARA, amount: 10n }] })
+  flowstate.readFlowSnapshot = async () => ballot
   Object.assign(process.env, { CHAIN_MODE: 'celo', TREASURY_PRIVATE_KEY: `0x${'1'.repeat(64)}`, DAILY_CLAIM_CONTRACT: '0x00000000000000000000000000000000000Da11C', SELF_CLAIM_WINDOW_HOURS: '12' })
   try {
     const owed = await credit.outstandingCreditWei()
@@ -153,12 +159,36 @@ test('the campaign has dates, stops when the treasury can’t cover it, and hold
     await assert.rejects(campaign.grantWelcome(short), /given out/)
     chain.gdBalance = async () => owed + reserve + parseEther('10000')
     assert.equal((await campaign.grantWelcome(funded)).added, true)
+
+    // The welcome airtime waits for a vote for Jara, when they can give one.
+    ballot = snapshot()
+    assert.equal(await campaign.needsVote(voter), true)
+    assert.equal((await campaign.campaignState(voter)).voteRequired, true)
+    await assert.rejects(campaign.grantWelcome(voter), /Vote for Jara first/)
+    ballot = snapshot({ votingPower: 0n })
+    assert.equal(await campaign.needsVote(voter), true, 'voting rights not claimed yet')
+    ballot = snapshot({ votes: [{ recipient: '0x0000000000000000000000000000000000000abc', amount: 10n }] })
+    assert.equal(await campaign.needsVote(voter), false, 'all their votes are with other projects: not stuck')
+    ballot = snapshot({ recipientActive: false })
+    assert.equal(await campaign.needsVote(voter), false, 'Jara not open for votes')
+    flowstate.readFlowSnapshot = async () => { throw new Error('rpc down') }
+    await assert.rejects(campaign.grantWelcome(voter), /check your vote/)
+    flowstate.readFlowSnapshot = async () => ballot
+    // Returning voters' power grows (10 → 20): 10 for Jara isn't enough once they have 20.
+    ballot = snapshot({ votingPower: 20n, votes: [{ recipient: JARA, amount: 10n }] })
+    assert.equal(await campaign.needsVote(voter), true, 'renew with the full 20')
+    ballot = snapshot({ votingPower: 20n, votes: [{ recipient: JARA, amount: 15n }, { recipient: '0x0000000000000000000000000000000000000abc', amount: 5n }] })
+    assert.equal(await campaign.needsVote(voter), false, 'all they can give, beside votes for others')
+    flowstate.readFlowSnapshot = async () => snapshot({ votingPower: 20n, votes: [{ recipient: JARA, amount: 20n }] })
+    assert.equal((await campaign.grantWelcome(voter)).added, true)
+    assert.equal((await campaign.campaignState(voter)).voteRequired, false)
     // While it runs, Jara waits 20 hours before claiming for someone, so they can claim themselves.
     assert.equal(selfClaim.selfClaimConfig().windowMs, selfClaim.CAMPAIGN_WINDOW_HOURS * HOUR)
     process.env.AIRTIME_CAMPAIGN_END_AT = String(Date.now() - 1000)
     assert.equal(selfClaim.selfClaimConfig().windowMs, 12 * HOUR)
   } finally {
     chain.gdBalance = realBalance
+    flowstate.readFlowSnapshot = realSnapshot
     Object.assign(process.env, { CHAIN_MODE: 'mock', AIRTIME_CAMPAIGN_START_AT: start, AIRTIME_CAMPAIGN_END_AT: end })
   }
 })

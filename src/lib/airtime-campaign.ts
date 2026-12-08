@@ -1,14 +1,16 @@
 import { formatEther, getAddress } from 'viem'
-import { gdBalance, treasuryAddress, ubiClaimPeriod } from './chain'
+import { gdBalance, publicClient, treasuryAddress, ubiClaimPeriod } from './chain'
 import { addCredit, creditWei, outstandingCreditWei } from './credit'
 import { atomic, run } from './db'
 import { serverConfig } from './env'
 import { gdForNgn, ngnPerGd } from './price'
 import { CAMPAIGN_DEFAULT_END, CAMPAIGN_DEFAULT_START, DAILY_NGN, WELCOME_NGN } from './airtime-campaign-dates'
+import { flowAllocation, readFlowSnapshot } from './flowstate'
 import type { User } from './users'
 
 // The airtime campaign: free airtime for 30 days, to bring people in and back every day.
-//   - Welcome: ₦100 of airtime once per GoodDollar identity, as soon as they have turned on G$.
+//   - Welcome: ₦100 of airtime once per GoodDollar identity, after they turn on G$ and vote for Jara
+//     in the GoodBuilders council (needsVote).
 //   - Daily: ₦50 of airtime each claim period, once per identity, unlocked by claiming their own
 //     daily G$ from their own wallet (self-claim.ts). That claim is a transaction from their verified
 //     wallet to Jara's daily-claim contract, which is what GoodDollar counts as an active user.
@@ -75,6 +77,21 @@ function identity(user: User): string {
   return getAddress(user.rootAddress)
 }
 
+/**
+ * Whether this person still has to vote for Jara before the welcome airtime: until Jara has all the
+ * votes they can give it. Voting power grows over the season (10 for new voters, then 20, 30… after
+ * Flowstate's refreshes), so someone who gave Jara 10 before is asked to renew with their full 20.
+ * Only when they can vote: verified wallet, Jara listed, and not every vote already with other projects.
+ */
+export async function needsVote(user: User): Promise<boolean> {
+  if (serverConfig().chain.mode !== 'celo' || !user.rootAddress) return false
+  const snapshot = await readFlowSnapshot(publicClient(), getAddress(user.rootAddress))
+  if (!snapshot.verified || !snapshot.recipientActive) return false
+  const { current, maximum } = flowAllocation(snapshot)
+  // Voting rights not claimed yet (power 0) still need a vote; rights all spent on others can't give one.
+  return snapshot.votingPower === 0n || current < maximum
+}
+
 /** Add airtime credit once under this id, if the campaign is live and the budget covers it. */
 async function grant(user: User, id: string, ngn: number, reason: string, title: string): Promise<{ added: boolean; gd: number }> {
   if (campaignPhase() !== 'live') throw new CampaignError(campaignPhase() === 'soon' ? 'The free airtime campaign hasn’t started yet.' : 'The free airtime campaign has ended.', 409)
@@ -95,6 +112,10 @@ async function grant(user: User, id: string, ngn: number, reason: string, title:
 /** The one-off ₦100 welcome airtime. */
 export async function grantWelcome(user: User) {
   const root = identity(user)
+  if (campaignPhase() === 'live' && !(await granted(welcomeId(root)))) {
+    const vote = await needsVote(user).catch(() => { throw new CampaignError('Couldn’t check your vote just now. Try again in a minute.', 503) })
+    if (vote) throw new CampaignError('Vote for Jara first, then your free airtime is ready.', 409)
+  }
   return grant(user, welcomeId(root), WELCOME_NGN, 'Free airtime: welcome', `🎁 ₦${WELCOME_NGN} free airtime added to your Airtime jar`)
 }
 
@@ -118,6 +139,8 @@ export interface CampaignState {
   /** Whether the budget can still cover a grant. */
   open: boolean
   welcomeDone: boolean
+  /** The welcome airtime waits for their vote for Jara. */
+  voteRequired: boolean
   dailyDone: boolean
   /** Airtime credit waiting in the Airtime jar. */
   airtimeCreditGd: number
@@ -135,6 +158,7 @@ export async function campaignState(user: User): Promise<CampaignState> {
     phase === 'live' ? campaignBudgetLeftWei().catch(() => 0n) : 0n,
   ])
   const creditGd = Number(formatEther(credit))
+  const welcomeDone = root ? await granted(welcomeId(root)) : false
   return {
     phase,
     startAt,
@@ -142,7 +166,9 @@ export async function campaignState(user: User): Promise<CampaignState> {
     welcomeNgn: WELCOME_NGN,
     dailyNgn: DAILY_NGN,
     open: phase === 'live' && budget >= (await gdForNgn(WELCOME_NGN)),
-    welcomeDone: root ? await granted(welcomeId(root)) : false,
+    welcomeDone,
+    // A failed read shows the send button; the grant itself checks again.
+    voteRequired: phase === 'live' && root && !welcomeDone ? await needsVote(user).catch(() => false) : false,
     dailyDone: root && period ? await granted(dailyId(root, period.id)) : false,
     airtimeCreditGd: creditGd,
     airtimeCreditNgn: Math.floor(creditGd * rate),

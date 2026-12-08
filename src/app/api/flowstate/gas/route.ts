@@ -31,9 +31,7 @@ export async function POST(req: NextRequest) {
   const user = await requireUser()
   if (user instanceof NextResponse) return user
   if (serverConfig().chain.mode !== 'celo') return reply({ error: 'Votes aren’t sponsored in this preview.' }, 400)
-  // Setup asks people to vote right after face verification, before they turn on G$: a verified root
-  // is enough (onboarding only saves one GoodDollar has verified, as for the claim-link fee).
-  if (!user.rootAddress) return reply({ error: 'Connect your GoodDollar account first.' }, 400)
+  if (!user.connected || !user.rootAddress) return reply({ error: 'Connect your GoodDollar account first.' }, 400)
   if (!rateLimit(`flow-gas:${user.id}`, 6, 10 * 60_000)) return reply({ error: 'Too many tries. Wait a few minutes and try again.' }, 429)
   const body = (await req.json().catch(() => null)) as { amount?: unknown } | null
   if (typeof body?.amount !== 'string') return reply({ error: 'Invalid request.' }, 400)
