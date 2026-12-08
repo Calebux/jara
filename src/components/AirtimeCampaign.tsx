@@ -1,8 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { readApiResponse } from '@/lib/api-response'
 import { NETWORKS, NETWORK_INFO, detectNetwork } from '@/lib/catalog'
+import { clientRequest } from '@/lib/client-request'
+import { EXAM_OPTIONS, EXAM_SIZES } from '@/lib/exam-paper'
 import type { CampaignState } from '@/lib/airtime-campaign'
 import { FlowVote } from './FlowVote'
 import { Icon } from './Icon'
@@ -36,11 +39,15 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   /** Whether this card is showing the vote step (so other vote prompts stay out of the way). */
   onAskingVote?: (asking: boolean) => void
 }) {
+  const router = useRouter()
   const [c, setC] = useState<CampaignState | null>(null)
   const [phone, setPhone] = useState(savedPhone)
   const [network, setNetwork] = useState<string>(detectNetwork(savedPhone.replace(/\D/g, '')) ?? 'mtn')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [exam, setExam] = useState<string>('JAMB')
+  const [subject, setSubject] = useState('')
+  const [practiceLater, setPracticeLater] = useState(false)
 
   const load = useCallback(() => call<CampaignState>('/api/campaign').then((next) => { setC(next); return next }).catch(() => { setC(null); return null }), [])
   // A fresh vote can take a few seconds to show on the server's node: check again before giving up.
@@ -83,6 +90,22 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
     }
   }
 
+  // Same request identity as the exam page (ExamPrep), so a retry there never pays twice.
+  const startPractice = async () => {
+    setError('')
+    const input = `${exam}: ${subject.trim()}`
+    const payment = clientRequest('exam', input)
+    try {
+      setBusy('Writing your 5 questions…')
+      const paper = await call<{ id: number }>('/api/exams', { topic: input, requestId: payment.id, size: 'quick' })
+      payment.finish()
+      router.push(`/app/exam?run=${paper.id}`)
+    } catch (err) {
+      setBusy('')
+      setError(err instanceof Error ? err.message : 'Couldn’t start your practice. Try again.')
+    }
+  }
+
   const canSend = phone.replace(/\D/g, '').length >= 10 && !busy
   const field = 'w-full rounded-xl border border-ink/15 bg-white px-4 py-3 text-sm font-medium outline-none focus:border-forest'
 
@@ -117,6 +140,26 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
             </button>
           </div>
         ))}
+
+        {c.phase === 'live' && c.welcomeDone && !c.practiceDone && !practiceLater && (
+          <div className="grid gap-3 rounded-2xl border border-forest/15 p-4">
+            <div>
+              <p className="font-bold">📚 Next: try a quick exam practice</p>
+              <p className="mt-0.5 text-sm text-ink/60">{EXAM_SIZES.quick.questions} questions, about 3 minutes, with answers explained. G$ {EXAM_SIZES.quick.priceGd} from your AI jar, which half of your daily G$ fills.</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-[auto_1fr]">
+              <select value={exam} onChange={(e) => setExam(e.target.value)} aria-label="Exam" className={field}>
+                {EXAM_OPTIONS.map((o) => <option key={o}>{o}</option>)}
+              </select>
+              <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} placeholder="Subject, e.g. Biology: genetics" aria-label="Subject" className={field} />
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <button onClick={startPractice} disabled={subject.trim().length < 3 || Boolean(busy)} className="app-button bg-forest text-cream hover:bg-forest-soft disabled:opacity-60">Start practice <Icon name="arrow" className="h-4 w-4" /></button>
+              <button onClick={() => setPracticeLater(true)} className="text-sm font-semibold text-ink/55 underline hover:text-forest">Later</button>
+              {/funds|needs G\$/i.test(error) && <a href={`/app/exam?topic=${encodeURIComponent(subject.trim())}`} className="text-sm font-bold text-forest underline">Top up your AI jar →</a>}
+            </div>
+          </div>
+        )}
 
         {c.phase === 'live' && (c.welcomeDone || !c.open) && (
           <div className="flex items-start gap-3 rounded-2xl bg-[#edf2e8] p-4">

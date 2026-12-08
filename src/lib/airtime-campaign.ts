@@ -141,6 +141,8 @@ export interface CampaignState {
   welcomeDone: boolean
   /** The welcome airtime waits for their vote for Jara. */
   voteRequired: boolean
+  /** Whether they have tried an exam practice paper (the step after the welcome airtime). */
+  practiceDone: boolean
   dailyDone: boolean
   /** Airtime credit waiting in the Airtime jar. */
   airtimeCreditGd: number
@@ -167,6 +169,7 @@ export async function campaignState(user: User): Promise<CampaignState> {
     dailyNgn: DAILY_NGN,
     open: phase === 'live' && budget >= (await gdForNgn(WELCOME_NGN)),
     welcomeDone,
+    practiceDone: (await run("SELECT 1 FROM ai_runs WHERE user_id = ? AND tool = 'exam' AND demo = 0 LIMIT 1", [user.id])).rows.length > 0,
     // A failed read shows the send button; the grant itself checks again.
     voteRequired: phase === 'live' && root && !welcomeDone ? await needsVote(user).catch(() => false) : false,
     dailyDone: root && period ? await granted(dailyId(root, period.id)) : false,

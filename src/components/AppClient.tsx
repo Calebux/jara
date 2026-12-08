@@ -791,7 +791,7 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
       </Step>
 
       <Step n={3} title="Vote for Jara, get free airtime" done={false} active={false}>
-        <p className="font-medium text-ink/60">Right after G$ is on: vote for Jara in the GoodBuilders council (free, Jara covers the fee), then send your 🎁 free ₦{WELCOME_NGN} airtime. After that, claim your G$ every day for ₦{DAILY_NGN} more.</p>
+        <p className="font-medium text-ink/60">Right after G$ is on: vote for Jara in the GoodBuilders council (free, Jara covers the fee), then send your 🎁 free ₦{WELCOME_NGN} airtime and try a quick exam practice. After that, claim your G$ every day for ₦{DAILY_NGN} more airtime.</p>
       </Step>
     </main>
   )

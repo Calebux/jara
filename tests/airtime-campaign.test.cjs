@@ -60,6 +60,10 @@ test('the welcome airtime is given once per GoodDollar identity, as airtime-only
   assert.equal(await airtime(twin), 0n)
   const s = await campaign.campaignState(a)
   assert.equal(s.welcomeDone, true)
+  // Next step: a practice paper, until they've tried one.
+  assert.equal(s.practiceDone, false)
+  await run("INSERT INTO ai_runs (user_id, tool, input, output, cost_gd, demo, created_at) VALUES (?, 'exam', 'JAMB: Biology', '{}', 50, 0, ?)", [a.id, Date.now()])
+  assert.equal((await campaign.campaignState(a)).practiceDone, true)
   assert.equal(s.airtimeCreditNgn, Math.floor((Number(WELCOME) / 1e18) * 0.2))
   assert.equal((await run("SELECT COUNT(*) AS n FROM activity WHERE user_id = ? AND title LIKE '%free airtime added%'", [a.id])).rows[0].n, 1)
   // Not before G$ is on.

@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic'
 
 // Public numbers for the GoodBuilders shared dashboard: users, transactions, G$ activity.
 export async function GET() {
-  const [users, connected, acts, campusStreak, jaraCredit, airtimeCampaign] = await Promise.all([
+  const [users, connected, acts, campusStreak, jaraCredit, airtimeCampaign, exams] = await Promise.all([
     run('SELECT COUNT(*) AS n FROM users'),
     run('SELECT COUNT(*) AS n FROM users WHERE connected = 1'),
     run(`SELECT type, COUNT(*) AS n, COALESCE(SUM(CAST(amount_wei AS REAL)), 0) AS wei, COALESCE(SUM(amount_ngn), 0) AS ngn
@@ -16,6 +16,7 @@ export async function GET() {
     streakStats().catch(() => null),
     creditTotals().catch(() => null),
     campaignTotals().catch(() => null),
+    run("SELECT COUNT(*) AS papers, COUNT(DISTINCT user_id) AS people FROM ai_runs WHERE tool = 'exam' AND demo = 0"),
   ])
   const byType = Object.fromEntries(
     acts.rows.map((r) => [r.type as string, { count: Number(r.n), gd: Math.round(Number(r.wei) / 1e18), ngn: Number(r.ngn) }]),
@@ -35,5 +36,7 @@ export async function GET() {
     jaraCredit,
     // Free airtime campaign: welcome gifts, daily gifts (each after a claim from the person's own wallet).
     airtimeCampaign,
+    // Exam practice papers bought from the AI jar, and by how many people.
+    examPractice: { papers: Number(exams.rows[0].papers), people: Number(exams.rows[0].people) },
   })
 }
