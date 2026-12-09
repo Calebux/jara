@@ -7,6 +7,7 @@ import { NETWORKS, NETWORK_INFO, detectNetwork } from '@/lib/catalog'
 import { clientRequest } from '@/lib/client-request'
 import { EXAM_OPTIONS, EXAM_SIZES } from '@/lib/exam-paper'
 import type { CampaignState } from '@/lib/airtime-campaign'
+import { COMMUNITY_LINKS } from '@/lib/airtime-campaign-dates'
 import { FlowVote } from './FlowVote'
 import { Icon } from './Icon'
 
@@ -19,6 +20,9 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
     ? { cache: 'no-store' }
     : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
 }
+
+const COMMUNITY_KEY = 'jara-community-done'
+const communitySeen = () => { try { return window.localStorage.getItem(COMMUNITY_KEY) === '1' } catch { return false } }
 
 const day = (ms: number) => new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short' }).format(ms)
 
@@ -48,8 +52,14 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   const [exam, setExam] = useState<string>('JAMB')
   const [subject, setSubject] = useState('')
   const [practiceLater, setPracticeLater] = useState(false)
+  // The community step is a nudge, not a gate: tapping any link (or "Done") puts it away on this device.
+  const [communityDone, setCommunityDone] = useState(true)
+  const finishCommunity = () => {
+    setCommunityDone(true)
+    try { window.localStorage.setItem(COMMUNITY_KEY, '1') } catch { /* private browsing */ }
+  }
 
-  const load = useCallback(() => call<CampaignState>('/api/campaign').then((next) => { setC(next); return next }).catch(() => { setC(null); return null }), [])
+  const load = useCallback(() => call<CampaignState>('/api/campaign').then((next) => { setCommunityDone(communitySeen()); setC(next); return next }).catch(() => { setC(null); return null }), [])
   // A fresh vote can take a few seconds to show on the server's node: check again before giving up.
   const afterVote = useCallback(async () => {
     for (let i = 0; i < 5; i++) {
@@ -157,6 +167,21 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
               <button onClick={startPractice} disabled={subject.trim().length < 3 || Boolean(busy)} className="app-button bg-forest text-cream hover:bg-forest-soft disabled:opacity-60">Start practice <Icon name="arrow" className="h-4 w-4" /></button>
               <button onClick={() => setPracticeLater(true)} className="text-sm font-semibold text-ink/55 underline hover:text-forest">Later</button>
               {/funds|needs G\$/i.test(error) && <a href={`/app/exam?topic=${encodeURIComponent(subject.trim())}`} className="text-sm font-bold text-forest underline">Top up your AI jar →</a>}
+            </div>
+          </div>
+        )}
+
+        {c.phase === 'live' && c.welcomeDone && (c.practiceDone || practiceLater) && !communityDone && (
+          <div className="grid gap-3 rounded-2xl border border-forest/15 p-4">
+            <div>
+              <p className="font-bold">👋 Join the Jara community</p>
+              <p className="mt-0.5 text-sm text-ink/60">Pick the one you use. We share daily claim reminders, exam tips and new rewards there.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {COMMUNITY_LINKS.map((l) => (
+                <a key={l.id} href={l.href} target="_blank" rel="noopener noreferrer" onClick={finishCommunity} className="app-button-secondary text-sm">{l.label}</a>
+              ))}
+              <button onClick={finishCommunity} className="text-sm font-semibold text-ink/55 underline hover:text-forest">Done</button>
             </div>
           </div>
         )}
