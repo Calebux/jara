@@ -53,7 +53,8 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   const [exam, setExam] = useState<string>('JAMB')
   const [subject, setSubject] = useState('')
   const [practiceLater, setPracticeLater] = useState(false)
-  // The community step comes before the ₦100 but is on trust: tapping any link (or "I've joined") puts it away on this device.
+  // The community step comes before the ₦100 but is on trust: tapping any link (or "I've joined") moves on, on this device.
+  // After the ₦100 the links stay on the card every day, for new and existing people alike.
   const [communityDone, setCommunityDone] = useState(true)
   const finishCommunity = () => {
     setCommunityDone(true)
@@ -77,7 +78,8 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   // New people go: vote (if they still need to) → join the community → send the ₦100 → quick practice.
   const voteStep = c.phase === 'live' && !c.welcomeDone && c.open && c.voteRequired && Boolean(rootAddress)
   const welcomeWaiting = c.phase === 'live' && !c.welcomeDone && c.open && !voteStep
-  const communityStep = !communityDone && (welcomeWaiting || (c.phase === 'live' && c.welcomeDone && (c.practiceDone || practiceLater)))
+  // Before the ₦100 it's a step; after it, the links stay on the card every day (see below).
+  const communityStep = !communityDone && welcomeWaiting
   const steps = c.voteRequired ? 3 : 2
   const stepLabel = (n: number) => welcomeWaiting || voteStep ? <b>Step {steps === 3 ? n : n - 1} of {steps}:</b> : null
   const credit = c.airtimeCreditNgn
@@ -161,8 +163,8 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
         {communityStep && (
           <div className="grid gap-3 rounded-2xl border border-forest/15 p-4">
             <div>
-              <p className="font-bold">{welcomeWaiting ? <>{stepLabel(2)} join the Jara community 👋</> : '👋 Join the Jara community'}</p>
-              <p className="mt-0.5 text-sm text-ink/60">{welcomeWaiting ? `Join one, then come back for your ₦${c.welcomeNgn} airtime. ` : ''}Pick the one you use. We share daily claim reminders, exam tips and new rewards there.</p>
+              <p className="font-bold">{stepLabel(2)} join the Jara community 👋</p>
+              <p className="mt-0.5 text-sm text-ink/60">Join one, then come back for your ₦{c.welcomeNgn} airtime. Pick the one you use. We share daily claim reminders, exam tips and new rewards there.</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               {COMMUNITY_LINKS.map((l) => (
@@ -207,6 +209,17 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
                 <><p className="font-bold">Turn on G$ to get ₦{c.dailyNgn} airtime every day.</p>
                   <button onClick={onTurnOn} className="mt-1 font-bold text-forest underline">Turn on G$ →</button></>
               )}
+            </div>
+          </div>
+        )}
+
+        {c.phase === 'live' && c.welcomeDone && (
+          <div className="grid gap-2 rounded-2xl border border-forest/15 p-4">
+            <p className="text-sm"><span className="font-bold">👋 Join the Jara community.</span> <span className="text-ink/60">Daily claim reminders, exam tips and new rewards.</span></p>
+            <div className="flex flex-wrap gap-2">
+              {COMMUNITY_LINKS.map((l) => (
+                <a key={l.id} href={l.href} target="_blank" rel="noopener noreferrer" className="app-button-secondary text-xs">{l.label}</a>
+              ))}
             </div>
           </div>
         )}
