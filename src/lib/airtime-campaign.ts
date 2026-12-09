@@ -11,7 +11,8 @@ import type { User } from './users'
 // The airtime campaign: free airtime for 30 days, to bring people in and back every day.
 //   - Welcome: ₦100 of airtime once per GoodDollar identity, after they turn on G$ and vote for Jara
 //     in the GoodBuilders council (needsVote).
-//   - Daily: ₦50 of airtime each claim period, once per identity, unlocked by claiming their own
+//   - Daily: ₦50 of airtime each claim period, once per identity, from the claim period after their
+//     welcome airtime (day one is the ₦100; the ₦50s start the next day), unlocked by claiming their own
 //     daily G$ from their own wallet (self-claim.ts). That claim is a transaction from their verified
 //     wallet to Jara's daily-claim contract, which is what GoodDollar counts as an active user.
 // Both are Jara credit in the 'airtime' pool (credit.ts): it shows in the Airtime jar, pays for airtime
@@ -51,6 +52,13 @@ export class CampaignError extends Error {
 const welcomeId = (root: string) => `campaign-welcome:${root.toLowerCase()}`
 const dailyId = (root: string, periodId: string) => `campaign-daily:${root.toLowerCase()}:${periodId}`
 const granted = async (id: string) => (await run('SELECT 1 FROM credit_entries WHERE id = ?', [id])).rows.length > 0
+/** When the welcome airtime was added, or null before it. */
+const welcomeAt = async (userId: string, root: string): Promise<number | null> => {
+  const r = (await run("SELECT created_at FROM activity WHERE user_id = ? AND operation_id = ? LIMIT 1", [userId, welcomeId(root)])).rows[0]
+  return r ? Number(r.created_at) : null
+}
+/** The daily ₦50 starts in the claim period after the welcome ₦100. */
+const dailyOpen = (welcome: number | null, period: { startsAt: number }) => welcome !== null && welcome < period.startsAt
 
 /** G$ (wei) the treasury can still give to the campaign. Unlimited in demo mode. */
 let budgetCache: { at: number; wei: bigint } | null = null
@@ -121,11 +129,13 @@ export async function grantWelcome(user: User) {
 
 /**
  * Today's ₦50, once the person has claimed this period's G$ from their own wallet. Safe to call any
- * time: it does nothing before that claim, after the grant, or outside the campaign.
+ * time: it does nothing before that claim, after the grant, outside the campaign, before the welcome
+ * airtime, or in the same claim period as the welcome airtime (the ₦50s start the next day).
  */
 export async function grantDailyIfClaimed(user: User): Promise<{ added: boolean; gd: number }> {
   if (campaignPhase() !== 'live' || !user.connected || !user.rootAddress) return { added: false, gd: 0 }
   const period = await ubiClaimPeriod()
+  if (!dailyOpen(await welcomeAt(user.id, user.rootAddress), period)) return { added: false, gd: 0 }
   if (!(await selfClaimedPeriod(user, period.id))) return { added: false, gd: 0 }
   return grant(user, dailyId(user.rootAddress, period.id), DAILY_NGN, 'Free airtime: daily claim', `🎁 ₦${DAILY_NGN} airtime added to your Airtime jar for claiming today`)
 }
@@ -144,6 +154,8 @@ export interface CampaignState {
   /** Whether they have tried an exam practice paper (the step after the welcome airtime). */
   practiceDone: boolean
   dailyDone: boolean
+  /** Welcome airtime was given this claim period: the daily ₦50 starts with the next one. */
+  dailyFromTomorrow: boolean
   /** Airtime credit waiting in the Airtime jar. */
   airtimeCreditGd: number
   airtimeCreditNgn: number
@@ -161,6 +173,7 @@ export async function campaignState(user: User): Promise<CampaignState> {
   ])
   const creditGd = Number(formatEther(credit))
   const welcomeDone = root ? await granted(welcomeId(root)) : false
+  const welcome = root && welcomeDone ? await welcomeAt(user.id, root) : null
   return {
     phase,
     startAt,
@@ -173,6 +186,7 @@ export async function campaignState(user: User): Promise<CampaignState> {
     // A failed read shows the send button; the grant itself checks again.
     voteRequired: phase === 'live' && root && !welcomeDone ? await needsVote(user).catch(() => false) : false,
     dailyDone: root && period ? await granted(dailyId(root, period.id)) : false,
+    dailyFromTomorrow: Boolean(welcomeDone && period && !dailyOpen(welcome, period)),
     airtimeCreditGd: creditGd,
     airtimeCreditNgn: Math.floor(creditGd * rate),
   }
