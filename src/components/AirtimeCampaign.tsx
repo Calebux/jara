@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { readApiResponse } from '@/lib/api-response'
 import { NETWORKS, NETWORK_INFO, detectNetwork } from '@/lib/catalog'
@@ -27,7 +27,7 @@ const communitySeen = () => { try { return window.localStorage.getItem(COMMUNITY
 
 const day = (ms: number) => new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short' }).format(ms)
 
-export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, refreshKey, flash, onChanged, onBuy, onTurnOn, onAskingVote }: {
+export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, refreshKey, flash, onChanged, onBuy, onTurnOn, onAskingVote, claim }: {
   /** Their verified GoodDollar wallet, which votes. */
   rootAddress: string | null
   savedPhone: string
@@ -43,6 +43,8 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   onTurnOn: () => void
   /** Whether this card is showing the vote step (so other vote prompts stay out of the way). */
   onAskingVote?: (asking: boolean) => void
+  /** Today's Claim button (SelfClaimCard, bare), shown on the daily line so it isn't a separate card. */
+  claim?: ReactNode
 }) {
   const router = useRouter()
   const [c, setC] = useState<CampaignState | null>(null)
@@ -204,7 +206,7 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
               ) : c.dailyDone ? (
                 <><p className="font-bold">Today’s ₦{c.dailyNgn} is in your Airtime jar.</p><p className="mt-0.5 text-ink/60">Come back tomorrow, claim your G$, and get ₦{c.dailyNgn} more.</p></>
               ) : claimerActive ? (
-                <><p className="font-bold">Claim today’s G$ to get ₦{c.dailyNgn} airtime.</p><p className="mt-0.5 text-ink/60">Tap Claim on the card below. The ₦{c.dailyNgn} goes straight into your Airtime jar.</p></>
+                <><p className="font-bold">Claim today’s G$ to get ₦{c.dailyNgn} airtime.</p>{claim && <div className="mt-2">{claim}</div>}</>
               ) : (
                 <><p className="font-bold">Turn on G$ to get ₦{c.dailyNgn} airtime every day.</p>
                   <button onClick={onTurnOn} className="mt-1 font-bold text-forest underline">Turn on G$ →</button></>

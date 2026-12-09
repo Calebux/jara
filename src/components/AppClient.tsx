@@ -903,6 +903,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
     vote: { title: 'Back Jara on Flowstate.', description: 'Use your GoodBuilders community votes to support Jara. It’s free: Jara covers the network fee.' },
   }
   const canVote = !mock && state.user.connected && Boolean(state.user.rootAddress)
+  const onSelfClaimed = async (text: string) => { flash(text); try { setState(await api<State>('/api/session')) } catch { /* the next refresh catches up */ } }
 
   return (
     <div className="dashboard-shell">
@@ -919,7 +920,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
         </div>
 
         <div hidden={tab !== 'rewards'} className="max-w-3xl"><DailyChallenge rootAddress={state.user.rootAddress} /></div>
-        {!mock && <div hidden={tab !== 'automations'} className="mb-6 max-w-3xl"><ClaimHealthCard state={state} setState={setState} flash={flash} /></div>}
+        {!mock && <div hidden={tab !== 'automations'} className="mb-6 grid max-w-3xl gap-6">{state.user.claimerActive && tab === 'automations' && <SelfClaimCard rootAddress={state.user.rootAddress} onClaimed={onSelfClaimed} />}<ClaimHealthCard state={state} setState={setState} flash={flash} /></div>}
         <div hidden={tab !== 'overview'}>
           <div className="overview-grid">
             <div className="grid min-w-0 content-start gap-6">
@@ -935,10 +936,10 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
                   onBuy={state.config.billsLive ? (amountNgn) => setPaying(amountNgn) : undefined}
                   onTurnOn={onProfile}
                   onAskingVote={setCampaignAsksVote}
+                  claim={state.user.claimerActive ? <SelfClaimCard bare rootAddress={state.user.rootAddress} onClaimed={onSelfClaimed} /> : null}
                 />
               )}
               <StreakBanner streak={state.campusStreak} />
-              {!mock && state.user.claimerActive && <SelfClaimCard rootAddress={state.user.rootAddress} onClaimed={async (text) => { flash(text); try { setState(await api<State>('/api/session')) } catch { /* the next refresh catches up */ } }} />}
               <BalanceBar state={state} onProfile={onProfile} onPay={state.config.billsLive ? () => setPaying(true) : undefined} />
               <section className="app-card">
                 <JarShelf jars={snap.jars} onEdit={setEditing} />
