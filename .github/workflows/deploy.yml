@@ -1,0 +1,58 @@
+# Deploys Jara to the VPS every time main changes (a merged pull request), so nobody has to run
+# `npm run deploy` by hand. It runs the same scripts/deploy.sh, after the checks pass.
+#
+# One-time setup (repo Settings → Secrets and variables → Actions → New repository secret):
+#   DEPLOY_SSH_KEY      a private SSH key whose public key is in the server's ~/.ssh/authorized_keys
+#   DEPLOY_HOST         the server login, e.g. root@5.75.229.204
+#   DEPLOY_KNOWN_HOSTS  the output of `ssh-keyscan 5.75.229.204` (run once from a trusted machine)
+# Until these exist the deploy job is skipped, so merging still works as before.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time; a newer merge waits for the running one instead of racing it.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.DEPLOY_SSH_KEY != '' }}
+    steps:
+      - name: Skip until the deploy secrets are set
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::Deploy secrets are not set yet, so nothing was deployed. See .github/workflows/deploy.yml."
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+      - name: Set up SSH
+        if: env.HAS_KEY == 'true'
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          printf 'Host *\n  IdentityFile ~/.ssh/id_deploy\n  IdentitiesOnly yes\n' > ~/.ssh/config
+      - name: Deploy
+        if: env.HAS_KEY == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: bash scripts/deploy.sh
