@@ -141,6 +141,23 @@ function walletStep<T>(promise: Promise<T>, what: string, ms = 120_000): Promise
   return Promise.race([promise, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`Your wallet didn’t answer while ${what}. Tap Approve to try again.`)), ms))])
 }
 
+/**
+ * The second approval of "Turn on G$": let Jara use the G$ the daily claims put in the person's own wallet.
+ * Without it Jara can see none of it, so the jars (and the dashboard) stay at G$ 0 and the quick practice
+ * can't be paid. Skipped if a limit is already set; a refusal never undoes the turn-on, it can be set later.
+ */
+async function firstSpendingLimit(provider: EIP1193Provider, next: State, status: (s: string) => void): Promise<State> {
+  if (!next.user.claimerActive || !next.config.spendingContract || next.snapshot.limitTotalGd > 0) return next
+  try {
+    status('One more approval: let Jara use your daily G$ for airtime and AI…')
+    await setSpendingLimit(provider, next.config.spendingContract, next.config.limitGd, next.user.rootAddress ?? undefined, { days: next.config.policyDays })
+    return await api<State>('/api/wallet', { action: 'refresh' })
+  } catch {
+    status('Skipped for now. You can allow it any time in Manage wallet.')
+    return next
+  }
+}
+
 async function linkClaimContract(provider: EIP1193Provider, state: State, status: (s: string) => void): Promise<State> {
   status('Preparing your claim contract and network fee…')
   const prepared = await api<State>('/api/onboard', { action: 'prepare-claimer' })
@@ -565,7 +582,7 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
         return
       }
       if (state.config.keylessAvailable || state.user.claimerAddress) {
-        try { setState(await linkClaimContract(provider, state, setStage)) }
+        try { setState(await firstSpendingLimit(provider, await linkClaimContract(provider, state, setStage), setStage)) }
         finally { setStage(null) }
         flash('Daily claims now go directly to your own wallet.')
         return
@@ -735,7 +752,7 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
           <div className="grid gap-3">
             <p className="font-medium text-ink/75">
               {state.config.keylessAvailable || state.user.claimerAddress
-                ? 'One approval in your wallet turns on your free daily G$. It links your own claim contract to GoodDollar, so every claim goes straight to your wallet. Jara pays the network fee and never holds your keys.'
+                ? `Approve in your wallet to turn on your free daily G$. Every claim goes straight to your own wallet, then you allow Jara to use up to G$ ${gdFmt(state.config.limitGd)} of it for airtime and AI. Jara pays the network fees, never holds your keys, and you can cancel the limit any time.`
                 : `Link Jara to your GoodDollar account and optionally allow spending up to G$ ${gdFmt(state.config.limitGd)} for bills and AI. You can withdraw claimed G$ and cancel the spending limit any time.`}
             </p>
             <div className="rounded-xl border border-dashed border-ink/15 bg-[#f7f7f2] px-4 py-3">
@@ -772,9 +789,10 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
               <>
                 <button
                   onClick={() => act('check', async () => {
-                    setState(state.config.keylessAvailable || state.user.claimerAddress
-                      ? await linkClaimContract(active?.provider ?? await getWalletProvider(), state, flash)
-                      : await api<State>('/api/onboard', { action: 'check' }))
+                    if (state.config.keylessAvailable || state.user.claimerAddress) {
+                      const provider = active?.provider ?? await getWalletProvider()
+                      setState(await firstSpendingLimit(provider, await linkClaimContract(provider, state, flash), flash))
+                    } else setState(await api<State>('/api/onboard', { action: 'check' }))
                   })}
                   disabled={!!busy}
                   className="app-button-secondary justify-center disabled:opacity-60"
