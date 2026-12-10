@@ -22,12 +22,14 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
     : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
 }
 
+export type CampaignStep = 'vote' | 'community' | 'send'
+
 const COMMUNITY_KEY = 'jara-community-done'
 const communitySeen = () => { try { return window.localStorage.getItem(COMMUNITY_KEY) === '1' } catch { return false } }
 
 const day = (ms: number) => new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short' }).format(ms)
 
-export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, refreshKey, flash, onChanged, onBuy, onTurnOn, onAskingVote, claim }: {
+export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, refreshKey, flash, onChanged, onBuy, onTurnOn, onAskingVote, claim, guided = false, onStep }: {
   /** Their verified GoodDollar wallet, which votes. */
   rootAddress: string | null
   savedPhone: string
@@ -45,6 +47,10 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   onAskingVote?: (asking: boolean) => void
   /** Today's Claim button (SelfClaimCard, bare), shown on the daily line so it isn't a separate card. */
   claim?: ReactNode
+  /** Inside the setup steps (SetupFlow): that screen numbers the steps, so the card doesn't. */
+  guided?: boolean
+  /** Which welcome step the card is on, for SetupFlow; null once the ₦100 is done (or can't be had). */
+  onStep?: (step: CampaignStep | null) => void
 }) {
   const router = useRouter()
   const [c, setC] = useState<CampaignState | null>(null)
@@ -76,14 +82,17 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   const askingVote = Boolean(c && c.phase === 'live' && !c.welcomeDone && c.open && c.voteRequired && rootAddress)
   useEffect(() => { onAskingVote?.(askingVote) }, [askingVote, onAskingVote])
 
-  if (!c) return null
   // New people go: vote (if they still need to) → join the community → send the ₦100 → quick practice.
-  const voteStep = c.phase === 'live' && !c.welcomeDone && c.open && c.voteRequired && Boolean(rootAddress)
-  const welcomeWaiting = c.phase === 'live' && !c.welcomeDone && c.open && !voteStep
+  const voteStep = Boolean(c && c.phase === 'live' && !c.welcomeDone && c.open && c.voteRequired && rootAddress)
+  const welcomeWaiting = Boolean(c && c.phase === 'live' && !c.welcomeDone && c.open && !voteStep)
   // Before the ₦100 it's a step; after it, the links stay on the card every day (see below).
   const communityStep = !communityDone && welcomeWaiting
+  const current: CampaignStep | null = !c ? null : voteStep ? 'vote' : communityStep ? 'community' : welcomeWaiting ? 'send' : null
+  useEffect(() => { if (c) onStep?.(current) }, [c, current, onStep])
+
+  if (!c) return null
   const steps = c.voteRequired ? 3 : 2
-  const stepLabel = (n: number) => welcomeWaiting || voteStep ? <b>Step {steps === 3 ? n : n - 1} of {steps}:</b> : null
+  const stepLabel = (n: number) => !guided && (welcomeWaiting || voteStep) ? <b>Step {steps === 3 ? n : n - 1} of {steps}:</b> : null
   const credit = c.airtimeCreditNgn
   // Before it starts, or after it ends with nothing left to spend: nothing to show.
   if (c.phase === 'soon' || (c.phase === 'ended' && credit < 50)) return null
@@ -131,25 +140,25 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   const field = 'w-full rounded-xl border border-ink/15 bg-white px-4 py-3 text-sm font-medium outline-none focus:border-forest'
 
   return (
-    <section className="app-card overflow-hidden" aria-label="Free airtime">
-      <div className="bg-[#fff6ec] px-5 py-4 sm:px-6">
+    <section className={guided ? '' : 'app-card overflow-hidden'} aria-label="Free airtime">
+      <div hidden={guided} className="bg-[#fff6ec] px-5 py-4 sm:px-6">
         <p className="text-[11px] font-bold tracking-[0.14em] text-mandarin uppercase">Free airtime · until {day(c.endAt - 1)}</p>
         <h2 className="mt-1 flex items-center gap-2 text-xl font-bold tracking-tight"><span aria-hidden="true">🎁</span>
           {!c.welcomeDone && c.phase === 'live' ? (c.voteRequired && c.open ? `Vote for Jara, get ₦${c.welcomeNgn} free airtime` : `Your free ₦${c.welcomeNgn} airtime is ready`) : `₦${c.dailyNgn} airtime every day you claim`}
         </h2>
       </div>
 
-      <div className="grid gap-4 p-5 sm:p-6">
+      <div className={guided ? 'grid gap-4' : 'grid gap-4 p-5 sm:p-6'}>
         {!c.welcomeDone && c.phase === 'live' && (!c.open ? (
           <p className="text-sm text-ink/65">Today’s free airtime has all been given out. Check back soon.</p>
         ) : voteStep && rootAddress ? (
           <div className="grid gap-2">
-            <p className="text-sm text-ink/65">{stepLabel(1)} support Jara with all your free GoodBuilders votes. Voted before? You may have more votes now: renew with your full number. Jara covers the network fee, and your ₦{c.welcomeNgn} airtime unlocks as soon as your vote is confirmed.</p>
+            <p className="text-sm text-ink/65">{stepLabel(1)} {guided ? 'Support' : 'support'} Jara with all your free GoodBuilders votes. Voted before? You may have more votes now: renew with your full number. Jara covers the network fee, and your ₦{c.welcomeNgn} airtime unlocks as soon as your vote is confirmed.</p>
             <FlowVote key={rootAddress} rootAddress={rootAddress} onVoted={() => void afterVote()} />
           </div>
         ) : communityStep ? null : (
           <div className="grid gap-3">
-            <p className="text-sm text-ink/65">{stepLabel(3)} send it to your phone now. It’s on Jara, no G$ needed.</p>
+            <p className="text-sm text-ink/65">{stepLabel(3)} {guided ? 'Send' : 'send'} it to your phone now. It’s on Jara, no G$ needed.</p>
             <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
               <input value={phone} onChange={(e) => onPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="0803 123 4567" aria-label="Phone number" className={field} />
               <select value={network} onChange={(e) => setNetwork(e.target.value)} aria-label="Network" className={field}>
@@ -163,9 +172,9 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
         ))}
 
         {communityStep && (
-          <div className="grid gap-3 rounded-2xl border border-forest/15 p-4">
+          <div className={guided ? 'grid gap-3' : 'grid gap-3 rounded-2xl border border-forest/15 p-4'}>
             <div>
-              <p className="font-bold">{stepLabel(2)} join the Jara community 👋</p>
+              {!guided && <p className="font-bold">{stepLabel(2)} join the Jara community 👋</p>}
               <p className="mt-0.5 text-sm text-ink/60">Join one, then come back for your ₦{c.welcomeNgn} airtime. Pick the one you use. We share daily claim reminders, exam tips and new rewards there.</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
