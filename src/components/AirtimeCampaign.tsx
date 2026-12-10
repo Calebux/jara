@@ -145,7 +145,7 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
       <div hidden={guided} className="bg-[#fff6ec] px-5 py-4 sm:px-6">
         <p className="text-[11px] font-bold tracking-[0.14em] text-mandarin uppercase">Free airtime · until {day(c.endAt - 1)}</p>
         <h2 className="mt-1 flex items-center gap-2 text-xl font-bold tracking-tight"><span aria-hidden="true">🎁</span>
-          {!c.welcomeDone && c.phase === 'live' ? (c.voteRequired && c.open ? `Vote for Jara, get ₦${c.welcomeNgn} free airtime` : `Your free ₦${c.welcomeNgn} airtime is ready`) : `₦${c.dailyNgn} airtime every day you claim`}
+          {!c.welcomeDone && c.phase === 'live' ? (c.voteRequired && c.open ? `Vote for Jara, get ₦${c.welcomeNgn} free airtime` : `Your free ₦${c.welcomeNgn} airtime is ready`) : `Claim daily, spin to win ₦${c.dailyNgn} airtime`}
         </h2>
       </div>
 
@@ -212,13 +212,15 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
             <Icon name={c.dailyDone && !c.dailyFromTomorrow ? 'check' : 'sun'} className="mt-0.5 h-5 w-5 shrink-0 text-forest" />
             <div className="text-sm">
               {c.dailyFromTomorrow ? (
-                <><p className="font-bold">Your daily ₦{c.dailyNgn} starts tomorrow.</p><p className="mt-0.5 text-ink/60">Come back tomorrow, claim your G$, and get ₦{c.dailyNgn} airtime. Do it every day until {day(c.endAt - 1)}.</p></>
+                <><p className="font-bold">Your daily spin starts tomorrow.</p><p className="mt-0.5 text-ink/60">Come back tomorrow, claim your G$, and spin for a chance to win ₦{c.dailyNgn} airtime. Every day until {day(c.endAt - 1)}.</p></>
               ) : c.dailyDone ? (
-                <><p className="font-bold">Today’s ₦{c.dailyNgn} is in your Airtime jar.</p><p className="mt-0.5 text-ink/60">Come back tomorrow, claim your G$, and get ₦{c.dailyNgn} more.</p></>
+                <SpinResult won>🎉 You won! ₦{c.dailyNgn} is in your Airtime jar. Claim tomorrow and spin again.</SpinResult>
+              ) : c.dailyLost ? (
+                <SpinResult won={false}>No win today. Claim tomorrow and spin again for ₦{c.dailyNgn} airtime.</SpinResult>
               ) : claimerActive ? (
-                <><p className="font-bold">Claim today’s G$ to get ₦{c.dailyNgn} airtime.</p>{claim && <div className="mt-2">{claim}</div>}</>
+                <><p className="font-bold">Claim today’s G$ to spin for ₦{c.dailyNgn} airtime.</p>{claim && <div className="mt-2">{claim}</div>}</>
               ) : (
-                <><p className="font-bold">Turn on G$ to get ₦{c.dailyNgn} airtime every day.</p>
+                <><p className="font-bold">Turn on G$ to spin for ₦{c.dailyNgn} airtime every day.</p>
                   <button onClick={onTurnOn} className="mt-1 font-bold text-forest underline">Turn on G$ →</button></>
               )}
             </div>
@@ -253,4 +255,17 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
       </div>
     </section>
   )
+}
+
+/** Today's spin: a short spin, then the result (once per result on this device). */
+function SpinResult({ won, children }: { won: boolean; children: ReactNode }) {
+  const key = `jara-spin-seen:${won ? 'won' : 'lost'}:${new Date().toDateString()}`
+  const [spinning, setSpinning] = useState(() => { try { return localStorage.getItem(key) !== '1' } catch { return false } })
+  useEffect(() => {
+    if (!spinning) return
+    const t = setTimeout(() => { setSpinning(false); try { localStorage.setItem(key, '1') } catch { /* private browsing */ } }, 2200)
+    return () => clearTimeout(t)
+  }, [spinning, key])
+  if (spinning) return <p className="flex items-center gap-2 font-bold"><span className="inline-block animate-spin text-xl" aria-hidden="true">🎰</span> Spinning for ₦50 airtime…</p>
+  return <p className={won ? 'font-bold text-forest' : 'font-semibold text-ink/70'}>{children}</p>
 }

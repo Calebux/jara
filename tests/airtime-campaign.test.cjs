@@ -9,7 +9,7 @@ const { parseEther } = require('viem')
 const directory = mkdtempSync(path.join(tmpdir(), 'jara-airtime-campaign-'))
 const HOUR = 3_600_000
 Object.assign(process.env, {
-  DATABASE_URL: `file:${directory}/test.db`, CHAIN_MODE: 'mock', TOPUP_PROVIDER: 'mock', GD_NGN_RATE: '0.2',
+  DATABASE_URL: `file:${directory}/test.db`, CHAIN_MODE: 'mock', TOPUP_PROVIDER: 'mock', GD_NGN_RATE: '0.2', AIRTIME_DAILY_WIN_PERCENT: '100',
   AIRTIME_CAMPAIGN_START_AT: String(Date.now() - HOUR), AIRTIME_CAMPAIGN_END_AT: String(Date.now() + 30 * 24 * HOUR),
 })
 const { db, run, atomic } = require('../src/lib/db.ts')
@@ -121,6 +121,22 @@ test('the daily ₦50 needs the person’s own claim this period, and comes once
   await claimedFromWallet(a)
   assert.equal((await campaign.grantDailyIfClaimed(a)).added, true)
   assert.equal(await airtime(a), WELCOME + DAILY * 2n)
+})
+
+test('the daily spin: a losing spin adds nothing, says so, and can’t be spun again that period', async () => {
+  const a = await person()
+  await welcomedYesterday(a)
+  await claimedFromWallet(a)
+  process.env.AIRTIME_DAILY_WIN_PERCENT = '0'
+  try {
+    assert.deepEqual(await campaign.grantDailyIfClaimed(a), { added: false, gd: 0, spun: true })
+    const s = await campaign.campaignState(a)
+    assert.equal(s.dailyLost, true)
+    assert.equal(s.dailyDone, false)
+    process.env.AIRTIME_DAILY_WIN_PERCENT = '100'
+    assert.equal((await campaign.grantDailyIfClaimed(a)).added, false, 'the first spin stands')
+    assert.equal(await airtime(a), WELCOME)
+  } finally { process.env.AIRTIME_DAILY_WIN_PERCENT = '100' }
 })
 
 test('airtime credit pays for airtime and data, never Jara AI or electricity, and refunds go back to it', async () => {
