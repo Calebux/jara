@@ -837,7 +837,7 @@ function Step({ n, title, done, active, children }: { n: number; title: string; 
 
 // ---------- guided setup, after G$ is turned on ----------
 
-const SETUP_STEPS = ['Verify on GoodDollar', 'Turn on G$', 'Claim your G$', 'Vote for Jara', 'Join the Jara community', `Get your free ₦${WELCOME_NGN} airtime`] as const
+const SETUP_STEPS = ['Verify on GoodDollar', 'Turn on G$', 'Claim your G$', 'Vote for Jara', 'Join the Jara community', `Get your free ₦${WELCOME_NGN} airtime`, 'Try a quick exam practice'] as const
 const setupDoneKey = (root: string | null) => `jara-setup-done:${(root ?? '').toLowerCase()}`
 /** Whether this device already finished (or skipped, this visit) the guided setup. */
 function setupFinished(root: string | null): boolean {
@@ -847,7 +847,7 @@ function setupFinished(root: string | null): boolean {
 /**
  * The rest of setup, one step at a time, so nobody lands on an empty dashboard and has to find the next
  * thing: allow spending (if that approval was skipped), claim today's G$, vote for Jara, join the community,
- * then the free ₦100 airtime. Each finished step opens the next by itself; steps that are already done are
+ * the free ₦100 airtime, then a quick exam practice (which they can skip). Each finished step opens the next by itself; steps that are already done are
  * skipped. When nothing is left it calls onDone and the normal dashboard shows.
  */
 function SetupFlow({ state, setState, flash, onDone }: { state: State; setState: (s: State) => void; flash: (t: string) => void; onDone: (finished: boolean) => void }) {
@@ -878,9 +878,9 @@ function SetupFlow({ state, setState, flash, onDone }: { state: State; setState:
   }, [])
 
   const loading = !limitMissing && (claim === null || campaign === undefined)
-  // Nothing left to guide: the free airtime is done (or not on offer) and the spending limit is set.
+  // Nothing left to guide: the free airtime and practice are done or skipped (or not on offer) and the spending limit is set.
   const finished = !limitMissing && !loading && campaign === null
-  const step = limitMissing ? 2 : loading || finished ? 0 : claim?.open ? 3 : campaign === 'vote' ? 4 : campaign === 'community' ? 5 : 6
+  const step = limitMissing ? 2 : loading || finished ? 0 : claim?.open ? 3 : campaign === 'vote' ? 4 : campaign === 'community' ? 5 : campaign === 'send' ? 6 : 7
   useEffect(() => { if (finished) onDone(true) }, [finished, onDone])
 
   const refresh = async () => { try { setState(await api<State>('/api/session')) } catch { /* the next refresh catches up */ } }
@@ -899,7 +899,7 @@ function SetupFlow({ state, setState, flash, onDone }: { state: State; setState:
       {SETUP_STEPS.flatMap((title, i) => {
         const n = i + 1
         const active = n === step
-        // Steps 4–6 come from the campaign card. One flat list and one key keep it mounted (its state known
+        // Steps 4–7 come from the campaign card. One flat list and one key keep it mounted (its state known
         // early) as it moves from step to step; before step 4 it waits hidden.
         const campaign = (
           <div key="campaign" hidden={step < 4}>

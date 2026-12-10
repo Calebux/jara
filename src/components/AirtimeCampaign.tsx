@@ -22,7 +22,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
     : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
 }
 
-export type CampaignStep = 'vote' | 'community' | 'send'
+export type CampaignStep = 'vote' | 'community' | 'send' | 'practice'
 
 const COMMUNITY_KEY = 'jara-community-done'
 const communitySeen = () => { try { return window.localStorage.getItem(COMMUNITY_KEY) === '1' } catch { return false } }
@@ -87,7 +87,8 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
   const welcomeWaiting = Boolean(c && c.phase === 'live' && !c.welcomeDone && c.open && !voteStep)
   // Before the ₦100 it's a step; after it, the links stay on the card every day (see below).
   const communityStep = !communityDone && welcomeWaiting
-  const current: CampaignStep | null = !c ? null : voteStep ? 'vote' : communityStep ? 'community' : welcomeWaiting ? 'send' : null
+  const practiceStep = Boolean(c && c.phase === 'live' && c.welcomeDone && !c.practiceDone && !practiceLater)
+  const current: CampaignStep | null = !c ? null : voteStep ? 'vote' : communityStep ? 'community' : welcomeWaiting ? 'send' : practiceStep ? 'practice' : null
   useEffect(() => { if (c) onStep?.(current) }, [c, current, onStep])
 
   if (!c) return null
@@ -186,10 +187,10 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
           </div>
         )}
 
-        {c.phase === 'live' && c.welcomeDone && !c.practiceDone && !practiceLater && (
-          <div className="grid gap-3 rounded-2xl border border-forest/15 p-4">
+        {practiceStep && (
+          <div className={guided ? 'grid gap-3' : 'grid gap-3 rounded-2xl border border-forest/15 p-4'}>
             <div>
-              <p className="font-bold">📚 Next: try a quick exam practice</p>
+              {!guided && <p className="font-bold">📚 Next: try a quick exam practice</p>}
               <p className="mt-0.5 text-sm text-ink/60">{EXAM_SIZES.quick.questions} questions, about 3 minutes, with answers explained. G$ {EXAM_SIZES.quick.priceGd} from your AI jar, which half of your daily G$ fills.</p>
             </div>
             <div className="grid gap-3 sm:grid-cols-[auto_1fr]">
@@ -200,13 +201,13 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
             </div>
             <div className="flex flex-wrap items-center gap-4">
               <button onClick={startPractice} disabled={subject.trim().length < 3 || Boolean(busy)} className="app-button bg-forest text-cream hover:bg-forest-soft disabled:opacity-60">Start practice <Icon name="arrow" className="h-4 w-4" /></button>
-              <button onClick={() => setPracticeLater(true)} className="text-sm font-semibold text-ink/55 underline hover:text-forest">Later</button>
+              <button onClick={() => setPracticeLater(true)} className="text-sm font-semibold text-ink/55 underline hover:text-forest">{guided ? 'Skip for now' : 'Later'}</button>
               {/funds|needs G\$/i.test(error) && <a href={`/app/exam?topic=${encodeURIComponent(subject.trim())}`} className="text-sm font-bold text-forest underline">Top up your AI jar →</a>}
             </div>
           </div>
         )}
 
-        {c.phase === 'live' && (c.welcomeDone || !c.open) && (
+        {!guided && c.phase === 'live' && (c.welcomeDone || !c.open) && (
           <div className="flex items-start gap-3 rounded-2xl bg-[#edf2e8] p-4">
             <Icon name={c.dailyDone && !c.dailyFromTomorrow ? 'check' : 'sun'} className="mt-0.5 h-5 w-5 shrink-0 text-forest" />
             <div className="text-sm">
@@ -224,7 +225,7 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
           </div>
         )}
 
-        {c.phase === 'live' && c.welcomeDone && (
+        {!guided && c.phase === 'live' && c.welcomeDone && (
           <div className="grid gap-2 rounded-2xl border border-forest/15 p-4">
             <p className="text-sm"><span className="font-bold">👋 Join the Jara community.</span> <span className="text-ink/60">Daily claim reminders, exam tips and new rewards.</span></p>
             <div className="flex flex-wrap gap-2">
@@ -235,7 +236,7 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
           </div>
         )}
 
-        {credit >= 50 && (
+        {!guided && credit >= 50 && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold tracking-wider text-ink/45 uppercase">In your Airtime jar</p>
@@ -244,7 +245,7 @@ export function AirtimeCampaignCard({ rootAddress, savedPhone, claimerActive, re
             {onBuy && <button onClick={() => onBuy(Math.floor(credit / 50) * 50)} className="app-button bg-crest text-ink hover:bg-crest-soft"><Icon name="arrow" className="h-4 w-4 -rotate-45" /> Buy airtime</button>}
           </div>
         )}
-        {credit > 0 && credit < 50 && c.phase === 'live' && <p className="text-xs text-ink/55">₦{credit} free airtime saved. Airtime starts from ₦50, so it adds up with tomorrow’s.</p>}
+        {!guided && credit > 0 && credit < 50 && c.phase === 'live' && <p className="text-xs text-ink/55">₦{credit} free airtime saved. Airtime starts from ₦50, so it adds up with tomorrow’s.</p>}
 
         {busy && <p role="status" className="text-sm font-semibold text-forest">{busy}</p>}
         {error && <p role="alert" className="text-sm font-semibold text-mandarin">{error}</p>}
