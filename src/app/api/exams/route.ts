@@ -2,6 +2,7 @@ import { apiFailure } from '@/lib/api-error'
 import { NextResponse } from 'next/server'
 import { requireUser } from '@/lib/session'
 import { createExam, ExamError, listExamSessions } from '@/lib/exams'
+import { examProgress } from '@/lib/exam-results'
 import { requestKey } from '@/lib/money-request'
 import { clientIp, rateLimit } from '@/lib/ratelimit'
 import { snapshot } from '@/lib/jars'
@@ -16,14 +17,14 @@ export const maxDuration = 180
 async function get() {
   const user = await requireUser()
   if (user instanceof NextResponse) return user
-  const [sessions, snap, ref] = await Promise.all([listExamSessions(user.id), snapshot(user), ensureRefCode(user)])
+  const [sessions, progress, snap, ref] = await Promise.all([listExamSessions(user.id), examProgress(user.id), snapshot(user), ensureRefCode(user)])
   // Other jars with G$ in them, largest first, so a new user can move some into the AI jar in one tap.
   const movable = [
     ...(snap.freeGd > 0 ? [{ kind: 'free', label: 'Unassigned', balanceGd: snap.freeGd }] : []),
     ...snap.jars.filter((j) => j.kind !== 'ai' && j.balanceGd > 0).map((j) => ({ kind: j.kind as string, label: j.label, balanceGd: j.balanceGd })),
   ].sort((a, b) => b.balanceGd - a.balanceGd)
   return NextResponse.json({
-    sessions, connected: user.connected, balanceGd: snap.jars.find((j) => j.kind === 'ai')?.balanceGd ?? 0, creditGd: snap.creditGd,
+    sessions, progress, connected: user.connected, balanceGd: snap.jars.find((j) => j.kind === 'ai')?.balanceGd ?? 0, creditGd: snap.creditGd,
     priceGd: AI_TOOLS.exam.priceGd, questionCount: EXAM_QUESTION_COUNT, exams: EXAM_OPTIONS,
     sizes: { quick: { questions: EXAM_SIZES.quick.questions, priceGd: EXAM_SIZES.quick.priceGd }, full: { questions: EXAM_QUESTION_COUNT, priceGd: AI_TOOLS.exam.priceGd } },
     movable, inviteLink: `${serverConfig().appUrl}/app?ref=${ref}`,

@@ -28,6 +28,12 @@ const SCHEMA = [
     answers TEXT NOT NULL DEFAULT '[]', current_question INTEGER NOT NULL DEFAULT 0,
     submitted_at INTEGER, revision INTEGER NOT NULL DEFAULT 0
   )`,
+  // One row per finished practice paper, kept across retakes, for the student's progress view.
+  `CREATE TABLE IF NOT EXISTS exam_results (
+    run_id INTEGER NOT NULL REFERENCES ai_runs(id), user_id TEXT NOT NULL REFERENCES users(id),
+    title TEXT NOT NULL, score INTEGER NOT NULL, total INTEGER NOT NULL, topics TEXT NOT NULL DEFAULT '{}',
+    submitted_at INTEGER NOT NULL, PRIMARY KEY (run_id, submitted_at)
+  )`,
   `CREATE TABLE IF NOT EXISTS wallet_bindings (root_address TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE)`,
   // Explicit operator grants for existing accounts sharing one verified wallet.
   // The original binding remains the default account for wallet sign-in.
@@ -105,6 +111,7 @@ const SCHEMA = [
     detail TEXT,
     created_at INTEGER NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS exam_results_user_idx ON exam_results (user_id, submitted_at)`,
   `CREATE INDEX IF NOT EXISTS activity_user_idx ON activity (user_id, created_at)`,
   `CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

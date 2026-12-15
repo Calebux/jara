@@ -1,5 +1,6 @@
 import { run } from './db'
 import { streakConfig } from './streak/service'
+import { backfillExamResults } from './exam-results'
 
 // Public metrics for /metrics: totals only, never a name, wallet or anything that points to a person.
 // Cached for a minute so a busy public page doesn't run these queries on every view.
@@ -88,7 +89,27 @@ async function compute() {
     referrals: { count: n(referral.n), gd: Math.round(n(referral.gd)) },
     circulation,
     bounty: await bountyStats(),
+    exams: await examStats(now),
     daily,
+  }
+}
+
+/** Exam practice: papers taken, by how many students, and how finished papers scored. */
+async function examStats(now: number) {
+  await backfillExamResults()
+  const [papers, results] = await Promise.all([
+    one(`SELECT COUNT(*) AS n, COUNT(DISTINCT user_id) AS people, COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS week
+         FROM ai_runs WHERE tool = 'exam' AND demo = 0`, [now - 7 * DAY]),
+    one('SELECT COUNT(*) AS n, COUNT(DISTINCT user_id) AS people, COALESCE(SUM(score), 0) AS score, COALESCE(SUM(total), 0) AS total FROM exam_results'),
+  ])
+  const total = n(results.total)
+  return {
+    papers: n(papers.n),
+    students: n(papers.people),
+    thisWeek: n(papers.week),
+    finished: n(results.n),
+    finishedBy: n(results.people),
+    averagePct: total > 0 ? Math.round(n(results.score) / total * 100) : null,
   }
 }
 

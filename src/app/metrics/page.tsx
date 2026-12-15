@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
   title: 'Jara metrics',
-  description: 'Live numbers from Jara: GoodDollar users, G$ moved through Jara, G$ claimed, airtime and data paid, cash outs and the Jara Streak bounty.',
+  description: 'Live numbers from Jara: GoodDollar users, G$ moved through Jara, G$ claimed, airtime and data paid, cash outs, exam practice and the Jara Streak bounty.',
 }
 
 const fmt = (v: number) => v.toLocaleString('en-US')
@@ -134,6 +134,22 @@ export default async function MetricsPage() {
           <Row k="Naira top-ups" v={fmt(m.topups.count)} />
           <Row k="Naira topped up" v={naira(m.topups.ngn)} />
         </Card>
+      </section>
+
+      {/* Exam practice */}
+      <section className="mx-auto mt-10 max-w-6xl px-4 sm:px-6">
+        <div className="app-card p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight"><Icon name="sparkle" className="h-5 w-5 text-forest" /> Exam practice</h2>
+            <p className="text-sm text-ink/55">WAEC, NECO, JAMB, Post-UTME, NABTEB and university exams</p>
+          </div>
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat label="Practice papers" value={fmt(m.exams.papers)} sub={`${fmt(m.exams.thisWeek)} in the last 7 days`} />
+            <Stat label="Students" value={fmt(m.exams.students)} sub="took at least one paper" />
+            <Stat label="Papers finished" value={fmt(m.exams.finished)} sub={`by ${fmt(m.exams.finishedBy)} student${m.exams.finishedBy === 1 ? '' : 's'}, retakes included`} />
+            <Stat label="Average score" value={m.exams.averagePct === null ? '–' : `${m.exams.averagePct}%`} sub="of questions answered correctly" />
+          </div>
+        </div>
       </section>
 
       {/* Bounty */}

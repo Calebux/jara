@@ -6,13 +6,15 @@ import { useEffect, useRef, useState } from 'react'
 import { clientRequest } from '@/lib/client-request'
 import { readApiResponse, responseMessage } from '@/lib/api-response'
 import { EXAM_OPTIONS, type ExamSession, type ExamSize } from '@/lib/exam-paper'
+import type { ExamProgress } from '@/lib/exam-results'
 
 type Home = {
   connected: boolean; balanceGd: number; creditGd?: number; priceGd: number; questionCount: number
   sizes?: Record<ExamSize, { questions: number; priceGd: number }>
   movable?: { kind: string; label: string; balanceGd: number }[]
   inviteLink?: string
-  sessions: { id: number; title: string; count: number; answered: number; submitted: boolean }[]
+  sessions: { id: number; title: string; count: number; answered: number; submitted: boolean; score?: number | null }[]
+  progress?: ExamProgress
 }
 const primary = 'rounded-xl bg-forest px-6 py-3 font-bold text-white disabled:opacity-40'
 const secondary = 'rounded-xl border border-forest/20 bg-white px-5 py-3 font-semibold disabled:opacity-40'
@@ -172,7 +174,8 @@ export function ExamPrep({ initialRun, initialTopic }: { initialRun: number | nu
           {(!home.connected || (shortfall > 0 && !source)) && <p className="text-sm"><Link className="font-semibold underline" href="/app">{!home.connected ? 'Connect your account' : 'Claim your daily G$'}</Link> to start a new practice.</p>}
           <p className="text-xs text-forest/50">AI-generated practice questions, not an official exam paper.</p>
         </form>
-        {home.sessions.length > 0 && <section className="mt-10"><h2 className="mb-4 text-xl font-bold">Your practice sessions</h2><div className="space-y-3">{home.sessions.map((s) => <button key={s.id} disabled={busy} onClick={() => void open(s.id)} className="flex w-full items-center justify-between gap-4 rounded-2xl border border-forest/10 bg-white p-5 text-left"><div className="min-w-0"><p className="break-words font-semibold">{s.title}</p><p className="mt-1 text-sm text-forest/60">{s.submitted ? 'Completed' : `${s.answered} of ${s.count} answered`}</p></div><span className="shrink-0 text-sm font-bold">{s.submitted ? 'Results' : 'Resume'} →</span></button>)}</div></section>}
+        {home.progress && home.progress.completed > 0 && <ProgressCard progress={home.progress} onPractise={(t) => { setTopic(t); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />}
+        {home.sessions.length > 0 && <section className="mt-10"><h2 className="mb-4 text-xl font-bold">Your practice sessions</h2><div className="space-y-3">{home.sessions.map((s) => <button key={s.id} disabled={busy} onClick={() => void open(s.id)} className="flex w-full items-center justify-between gap-4 rounded-2xl border border-forest/10 bg-white p-5 text-left"><div className="min-w-0"><p className="break-words font-semibold">{s.title}</p><p className="mt-1 text-sm text-forest/60">{s.submitted ? (s.score != null ? `Completed · ${s.score}/${s.count} (${Math.round(s.score / s.count * 100)}%)` : 'Completed') : `${s.answered} of ${s.count} answered`}</p></div><span className="shrink-0 text-sm font-bold">{s.submitted ? 'Results' : 'Resume'} →</span></button>)}</div></section>}
       </> : session.submitted ? <>
         <p className="text-sm font-bold uppercase tracking-widest text-forest/60">Practice complete</p>
         <h1 ref={heading} tabIndex={-1} className="mt-4 text-5xl font-bold">{session.score} <span className="text-2xl text-forest/50">/ {count}</span></h1>
@@ -197,4 +200,46 @@ export function ExamPrep({ initialRun, initialTopic }: { initialRun: number | nu
       </>}
     </main>
   </div>
+}
+
+function ProgressCard({ progress: p, onPractise }: { progress: ExamProgress; onPractise: (topic: string) => void }) {
+  const weak = p.topics.filter((t) => t.pct < 70).slice(0, 3)
+  const strong = [...p.topics].reverse().filter((t) => t.pct >= 70).slice(0, 3)
+  return (
+    <section className="mt-10 rounded-3xl border border-forest/10 bg-white p-6 sm:p-8" aria-labelledby="progress-title">
+      <h2 id="progress-title" className="text-xl font-bold">Your progress</h2>
+      <dl className="mt-5 grid grid-cols-3 gap-3">
+        <div className="rounded-2xl bg-forest/5 p-4"><dt className="text-sm text-forest/60">Papers finished</dt><dd className="mt-1 text-3xl font-bold tabular-nums">{p.completed}</dd></div>
+        <div className="rounded-2xl bg-forest/5 p-4"><dt className="text-sm text-forest/60">Average score</dt><dd className="mt-1 text-3xl font-bold tabular-nums">{p.averagePct}%</dd></div>
+        <div className="rounded-2xl bg-forest/5 p-4"><dt className="text-sm text-forest/60">Best score</dt><dd className="mt-1 text-3xl font-bold tabular-nums">{p.bestPct}%</dd></div>
+      </dl>
+      {p.changePct !== null && (
+        <p className="mt-4 font-semibold">{p.changePct > 0 ? `Up ${p.changePct} points since your first paper. Keep going!` : p.changePct < 0 ? `Down ${-p.changePct} points from your first paper. A little practice on your weak topics will help.` : 'Same score as your first paper. Try a weak topic next.'}</p>
+      )}
+      {p.recent.length > 1 && (
+        <div className="mt-6">
+          <p className="text-sm font-semibold text-forest/70">Your last {p.recent.length} scores, oldest first</p>
+          <ol className="mt-3 flex h-32 items-end gap-2 border-b border-forest/15">
+            {p.recent.map((r, i) => (
+              <li key={`${r.at}-${i}`} className="flex h-full flex-1 flex-col items-center justify-end gap-1" title={`${r.title}: ${r.pct}%`}>
+                <span className="text-xs font-bold tabular-nums">{r.pct}%</span>
+                <span className="w-full max-w-10 rounded-t-md bg-forest" style={{ height: `${Math.max(r.pct, 3)}%` }} aria-hidden="true" />
+                <span className="sr-only">{r.title}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {(weak.length > 0 || strong.length > 0) && (
+        <div className="mt-6 grid gap-4 sm:grid-cols-2">
+          {weak.length > 0 && <div><p className="text-sm font-semibold text-forest/70">Needs practice</p><ul className="mt-2 space-y-2">{weak.map((t) => (
+            <li key={t.topic}><button type="button" onClick={() => onPractise(t.topic)} className="flex w-full items-center justify-between gap-3 rounded-xl border border-forest/10 px-4 py-2.5 text-left"><span className="break-words">{t.topic}</span><span className="shrink-0 text-sm font-bold tabular-nums">{t.pct}% · Practise →</span></button></li>
+          ))}</ul></div>}
+          {strong.length > 0 && <div><p className="text-sm font-semibold text-forest/70">Strongest topics</p><ul className="mt-2 space-y-2">{strong.map((t) => (
+            <li key={t.topic} className="flex items-center justify-between gap-3 rounded-xl bg-forest/5 px-4 py-2.5"><span className="break-words">{t.topic}</span><span className="shrink-0 text-sm font-bold tabular-nums">{t.pct}%</span></li>
+          ))}</ul></div>}
+        </div>
+      )}
+    </section>
+  )
 }
