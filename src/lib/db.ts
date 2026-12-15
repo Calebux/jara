@@ -34,6 +34,14 @@ const SCHEMA = [
     title TEXT NOT NULL, score INTEGER NOT NULL, total INTEGER NOT NULL, topics TEXT NOT NULL DEFAULT '{}',
     submitted_at INTEGER NOT NULL, PRIMARY KEY (run_id, submitted_at)
   )`,
+  // The study library: notes a student writes or saves from a Jara AI answer.
+  `CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL, body TEXT NOT NULL,
+    source TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS notes_user_idx ON notes (user_id, updated_at)',
+  // One note per saved answer, so tapping "Save as note" twice does not make a copy.
+  'CREATE UNIQUE INDEX IF NOT EXISTS notes_source_idx ON notes (user_id, source)',
   `CREATE TABLE IF NOT EXISTS wallet_bindings (root_address TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE)`,
   // Explicit operator grants for existing accounts sharing one verified wallet.
   // The original binding remains the default account for wallet sign-in.
@@ -421,6 +429,8 @@ async function connect(): Promise<Client> {
     'ALTER TABLE users ADD COLUMN joined_via TEXT',
     // The Jara account a delivered partner order was recorded on ('' = buyer not GoodDollar-verified).
     'ALTER TABLE partner_orders ADD COLUMN account_id TEXT',
+    // The language the student wants Jara's helpers to use: 'en' (default) or 'pcm' (Nigerian Pidgin).
+    'ALTER TABLE users ADD COLUMN language TEXT',
   ]) {
     try {
       await client.execute(sql)

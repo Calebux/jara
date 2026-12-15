@@ -6,7 +6,9 @@ import { readApiResponse, responseMessage } from '@/lib/api-response'
 import { readChatEvents } from '@/lib/chat-response'
 import { clientRequest } from '@/lib/client-request'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Language } from '@/lib/language'
 import { Icon, type IconName } from './Icon'
+import { LanguageToggle } from './LanguageToggle'
 import { Markdown } from './Markdown'
 
 interface Tool {
@@ -38,6 +40,7 @@ interface Home {
   /** Jara credit, which can pay for a question when the AI jar can't. */
   creditGd?: number
   tools: Tool[]
+  language?: Language
 }
 
 const TOOL_ICON: Record<string, IconName> = {
@@ -63,6 +66,9 @@ export function AiChat() {
   const [error, setError] = useState<string | null>(null)
   const [drawer, setDrawer] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [language, setLanguage] = useState<Language>('en')
+  /** Answers saved to the study library: message id → note id. */
+  const [savedNotes, setSavedNotes] = useState<Record<number, string>>({})
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [hasRetry, setHasRetry] = useState(false)
@@ -77,7 +83,9 @@ export function AiChat() {
     try {
       const res = await fetch('/api/ai/chats', { cache: 'no-store' })
       if (res.status === 401) return setHome('signed-out')
-      setHome(await readApiResponse<Home>(res))
+      const data = await readApiResponse<Home>(res)
+      setHome(data)
+      if (data.language) setLanguage(data.language)
     } catch (err) { setError(responseMessage(err)) }
   }, [])
 
@@ -94,6 +102,14 @@ export function AiChat() {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages])
 
+  const saveNote = async (messageId: number) => {
+    try {
+      const { note } = await readApiResponse<{ note: { id: string } }>(await fetch('/api/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messageId }) }))
+      setSavedNotes((s) => ({ ...s, [messageId]: note.id }))
+      flash('Saved to your study library')
+    } catch (err) { setError(responseMessage(err)) }
+  }
+
   const openChat = async (id: string) => {
     setDrawer(false)
     setError(null)
@@ -105,6 +121,13 @@ export function AiChat() {
       setMessages(data.messages)
     } catch (err) { setError(responseMessage(err)) }
   }
+
+  useEffect(() => {
+    // Opened from the study library: /app/ai?chat=<id>.
+    const chat = new URLSearchParams(window.location.search).get('chat')
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (chat) void openChat(chat)
+  }, [])
 
   const newChat = (tool?: string) => {
     if (tool === 'exam') { router.push('/app/exam'); return }
@@ -245,7 +268,11 @@ export function AiChat() {
         <p className="text-[11px] font-bold tracking-widest text-cream/40 uppercase">Your AI jar</p>
         <p className="mt-0.5 text-xl font-bold text-crest">G$ {gd(home.aiJarGd)}</p>
         <p className="text-xs font-semibold text-cream/50">Fills every day as Jara claims your G$</p>
-        <Link href="/app" className="mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-cream/70 hover:text-cream">
+        <div className="mt-3"><LanguageToggle value={language} onChange={setLanguage} dark /></div>
+        <Link href="/app/library" className="mt-3 flex items-center gap-1.5 text-sm font-bold text-cream/70 hover:text-cream">
+          <Icon name="book" className="h-4 w-4" /> Study library
+        </Link>
+        <Link href="/app" className="mt-2 flex items-center gap-1.5 text-sm font-bold text-cream/70 hover:text-cream">
           <Icon name="undo" className="h-4 w-4" /> Back to my jars
         </Link>
       </div>
@@ -277,6 +304,11 @@ export function AiChat() {
             </span>
           </div>
           <div className="flex items-center gap-2">
+            {chatId && messages.some((m) => m.role === 'assistant' && !m.pending) && (
+              <a href={`/api/ai/chats/${chatId}/pdf`} className="hidden items-center gap-1.5 rounded-full border border-ink/15 px-3 py-2 text-xs font-bold sm:inline-flex" aria-label="Download this whole chat as a PDF">
+                <Icon name="download" className="h-4 w-4" /> Chat PDF
+              </a>
+            )}
             <Link href="/app#overview" className="rounded-full bg-[#e5eddc] px-3 py-2 text-xs font-bold text-forest" aria-label="Manage your AI jar">AI jar · G$ {gd(home.aiJarGd)}</Link>
             <button onClick={() => newChat()} className="rounded-lg p-1.5 hover:bg-ink/5 lg:hidden" aria-label="New chat">
               <Icon name="plus" className="h-5 w-5" />
@@ -290,7 +322,8 @@ export function AiChat() {
               <h1 className="mx-auto max-w-xl text-center text-3xl leading-tight font-bold tracking-[-0.045em] sm:text-4xl">
                 A little help with your next big idea.
               </h1>
-              <p className="mt-3 text-center font-semibold text-ink/60">Pick a helper. Pay from your AI jar. Keep your answer as a PDF.</p>
+              <p className="mt-3 text-center font-semibold text-ink/60">Pick a helper. Pay from your AI jar. Keep your answers as notes or PDFs.</p>
+              <div className="mt-4 flex justify-center"><LanguageToggle value={language} onChange={setLanguage} /></div>
               <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {home.tools.map((t) => (
                   <button
@@ -340,11 +373,21 @@ export function AiChat() {
                             href={`/api/ai/pdf/${m.id}`}
                             className="app-button-secondary min-h-9 px-3 py-1.5 text-xs"
                           >
-                            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
-                            </svg>
+                            <Icon name="download" className="h-4 w-4" strokeWidth={2.5} />
                             Download PDF
                           </a>
+                          {typeof m.id === 'number' && savedNotes[m.id] ? (
+                            <Link href={`/app/library?note=${savedNotes[m.id]}`} className="inline-flex items-center gap-1.5 rounded-xl border-2 border-forest/30 bg-[#e5eddc] px-3 py-1.5 text-sm font-bold text-forest">
+                              <Icon name="check" className="h-4 w-4" /> Saved · open note
+                            </Link>
+                          ) : (
+                            <button
+                              onClick={() => void saveNote(m.id as number)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border-2 border-ink/15 bg-white px-3 py-1.5 text-sm font-bold hover:border-ink"
+                            >
+                              <Icon name="book" className="h-4 w-4" /> Save as note
+                            </button>
+                          )}
                           <button
                             onClick={() => navigator.clipboard?.writeText(m.content).then(() => flash('Copied'), () => undefined)}
                             className="inline-flex items-center gap-1.5 rounded-xl border-2 border-ink/15 bg-white px-3 py-1.5 text-sm font-bold hover:border-ink"

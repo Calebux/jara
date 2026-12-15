@@ -1,6 +1,7 @@
 import { AI_TOOLS, runPaidJob } from './ai-tools'
 import { atomic, run } from './db'
-import { generateExamPaper } from './exam-generator'
+import { generateExamPaper, MATERIAL_MAX } from './exam-generator'
+import { getLanguage } from './language'
 import { EXAM_SIZES, readExamPaper, scoreExam, validateExamAnswers, type ExamSession, type ExamSize } from './exam-paper'
 import { topicTally } from './exam-results'
 import type { User } from './users'
@@ -15,14 +16,23 @@ export async function examRunId(userId: string, output: string): Promise<number>
   return Number(r.rows[0].id)
 }
 
-export async function createExam(user: User, topic: string, requestId: string, size: ExamSize = 'full') {
-  const input = topic.trim().slice(0, 1000)
-  if (input.length < 3) throw new ExamError('Tell us the exam and subject you want to practise.')
+/** Question prompts from this student's latest papers, newest first, so a new paper avoids them. */
+export async function recentQuestionPrompts(userId: string, limit = 30): Promise<string[]> {
+  const rows = (await run("SELECT output FROM ai_runs WHERE user_id = ? AND tool = 'exam' AND demo = 0 ORDER BY id DESC LIMIT 6", [userId])).rows
+  return rows.flatMap((r) => readExamPaper(String(r.output))?.questions.map((q) => q.prompt) ?? []).slice(0, limit)
+}
+
+export async function createExam(user: User, topic: string, requestId: string, size: ExamSize = 'full', options: { material?: string } = {}) {
+  const subject = topic.trim().slice(0, 1000)
+  if (subject.length < 3) throw new ExamError('Tell us the exam and subject you want to practise.')
+  const material = options.material?.trim().slice(0, MATERIAL_MAX) || undefined
+  // The notes are part of what was bought, so a retry with different notes is a different request.
+  const input = material ? `${subject}\n\nFrom my notes:\n${material}` : subject
   const paper = EXAM_SIZES[size]
   const priceGd = size === 'full' ? AI_TOOLS.exam.priceGd : paper.priceGd
   const result = await runPaidJob(user, {
-    requestId, tool: 'exam', title: `${size === 'quick' ? 'Quick practice' : 'Exam practice'}: ${input.slice(0, 60)}`, input,
-    priceGd, produce: () => generateExamPaper(input, paper.questions),
+    requestId, tool: 'exam', title: `${size === 'quick' ? 'Quick practice' : 'Exam practice'}: ${subject.slice(0, 60)}`, input,
+    priceGd, produce: async () => generateExamPaper({ topic: subject, material, avoid: await recentQuestionPrompts(user.id), language: await getLanguage(user.id) }, paper.questions),
   })
   if (!result.ok) {
     const message = result.reason === 'funds' ? `Your AI jar needs G$ ${priceGd} for this practice.`

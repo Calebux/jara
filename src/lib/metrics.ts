@@ -90,8 +90,18 @@ async function compute() {
     circulation,
     bounty: await bountyStats(),
     exams: await examStats(now),
+    library: await libraryStats(),
     daily,
   }
+}
+
+/** Study library: notes kept, by how many students, and how many students chose Pidgin. */
+async function libraryStats() {
+  const [notes, pidgin] = await Promise.all([
+    one('SELECT COUNT(*) AS n, COUNT(DISTINCT user_id) AS people, COALESCE(SUM(CASE WHEN source IS NOT NULL THEN 1 ELSE 0 END), 0) AS saved FROM notes'),
+    one("SELECT COUNT(*) AS n FROM users WHERE language = 'pcm'"),
+  ])
+  return { notes: n(notes.n), savedAnswers: n(notes.saved), students: n(notes.people), pidgin: n(pidgin.n) }
 }
 
 /** Exam practice: papers taken, by how many students, and how finished papers scored. */
