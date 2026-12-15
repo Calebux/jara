@@ -6,6 +6,40 @@ import type { Language } from '@/lib/language'
 
 const OPTIONS: { id: Language; label: string }[] = [{ id: 'en', label: 'English' }, { id: 'pcm', label: 'Pidgin' }]
 
+export async function saveLanguage(language: Language) {
+  await readApiResponse(await fetch('/api/language', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ language }) }))
+}
+
+/** Asked once, before a student's first exam practice or Jara AI question. */
+export function LanguageAsk({ onChosen, title = 'Which language should Jara use with you?', note = 'You can change this any time.' }: { onChosen: (language: Language) => void; title?: string; note?: string }) {
+  const [busy, setBusy] = useState<Language | null>(null)
+  const [error, setError] = useState('')
+  async function choose(language: Language) {
+    if (busy) return
+    setBusy(language); setError('')
+    try { await saveLanguage(language); onChosen(language) }
+    catch (e) { setError(responseMessage(e)) }
+    finally { setBusy(null) }
+  }
+  return (
+    <div role="group" aria-label={title} className="rounded-2xl border-2 border-forest/20 bg-[#f3f7ee] p-4">
+      <p className="font-bold text-ink">{title}</p>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        <button type="button" disabled={Boolean(busy)} onClick={() => void choose('en')} className="rounded-xl border-2 border-forest/20 bg-white p-3 text-left disabled:opacity-60">
+          <span className="block font-bold text-ink">{busy === 'en' ? 'Saving…' : 'English'}</span>
+          <span className="mt-0.5 block text-xs text-ink/60">Clear, simple English</span>
+        </button>
+        <button type="button" disabled={Boolean(busy)} onClick={() => void choose('pcm')} className="rounded-xl border-2 border-forest/20 bg-white p-3 text-left disabled:opacity-60">
+          <span className="block font-bold text-ink">{busy === 'pcm' ? 'Saving…' : 'Pidgin'}</span>
+          <span className="mt-0.5 block text-xs text-ink/60">Na Pidgin I go take yarn you</span>
+        </button>
+      </div>
+      <p className="mt-2 text-xs text-ink/55">{note}</p>
+      {error && <p role="alert" className="mt-2 text-sm font-bold text-red-700">{error}</p>}
+    </div>
+  )
+}
+
 /** English / Pidgin switch. Saved to the account, so every Jara helper follows it. */
 export function LanguageToggle({ value, onChange, dark = false, label = 'Answers in' }: { value: Language; onChange: (language: Language) => void; dark?: boolean; label?: string }) {
   const labelId = useId()
@@ -17,7 +51,7 @@ export function LanguageToggle({ value, onChange, dark = false, label = 'Answers
     const previous = value
     onChange(language)
     try {
-      await readApiResponse(await fetch('/api/language', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ language }) }))
+      await saveLanguage(language)
     } catch (e) { onChange(previous); setError(responseMessage(e)) }
     finally { setBusy(false) }
   }

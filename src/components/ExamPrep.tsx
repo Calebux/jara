@@ -8,7 +8,7 @@ import { readApiResponse, responseMessage } from '@/lib/api-response'
 import { EXAM_OPTIONS, type ExamSession, type ExamSize } from '@/lib/exam-paper'
 import type { ExamProgress } from '@/lib/exam-results'
 import type { Language } from '@/lib/language'
-import { LanguageToggle } from './LanguageToggle'
+import { LanguageAsk, LanguageToggle } from './LanguageToggle'
 
 type Home = {
   connected: boolean; balanceGd: number; creditGd?: number; priceGd: number; questionCount: number
@@ -18,6 +18,7 @@ type Home = {
   sessions: { id: number; title: string; count: number; answered: number; submitted: boolean; score?: number | null }[]
   progress?: ExamProgress
   language?: Language
+  languageChosen?: boolean
   materialMax?: number
 }
 const primary = 'rounded-xl bg-forest px-6 py-3 font-bold text-white disabled:opacity-40'
@@ -36,6 +37,7 @@ export function ExamPrep({ initialRun, initialTopic }: { initialRun: number | nu
   const [topic, setTopic] = useState(initialTopic)
   const [material, setMaterial] = useState('')
   const [language, setLanguage] = useState<Language>('en')
+  const [languageChosen, setLanguageChosen] = useState(true)
   const [size, setSize] = useState<ExamSize>('quick')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -53,7 +55,7 @@ export function ExamPrep({ initialRun, initialTopic }: { initialRun: number | nu
       if (!initialTopic && draft && typeof draft.topic === 'string' && typeof draft.exam === 'string') { setTopic(draft.topic); setExam(draft.exam) }
       if (draft && typeof draft.material === 'string') setMaterial(draft.material)
     } catch { /* Draft storage is optional. */ }
-      setHome(h); setSession(s); setSaved(Boolean(s)); if (h.language) setLanguage(h.language)
+      setHome(h); setSession(s); setSaved(Boolean(s)); if (h.language) setLanguage(h.language); setLanguageChosen(h.languageChosen !== false)
     } })
       .catch((e) => { if (active) setError(responseMessage(e)) })
       .finally(() => { if (active) setLoading(false) })
@@ -185,8 +187,10 @@ export function ExamPrep({ initialRun, initialTopic }: { initialRun: number | nu
             </label>
             {material && <p className="mt-1 text-right text-xs text-forest/50">{material.length.toLocaleString()} / {(home.materialMax ?? 6000).toLocaleString()}</p>}
           </details>
-          <LanguageToggle value={language} onChange={setLanguage} label="Explanations in" />
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-forest/10 pt-5"><div><p className="font-bold">G$ {pick.priceGd} for this paper</p><p className="mt-1 text-sm text-forest/60">AI jar: G$ {home.balanceGd.toLocaleString(undefined, { maximumFractionDigits: 2 })}{home.creditGd ? ` + G$ ${home.creditGd.toLocaleString(undefined, { maximumFractionDigits: 2 })} Jara credit` : ''} · Resume and retake free</p></div><button className={primary} disabled={busy || !home.connected || shortfall > 0}>{busy ? `Preparing ${pick.questions} questions…` : 'Start practice'}</button></div>
+          {languageChosen
+            ? <LanguageToggle value={language} onChange={(l) => { setLanguage(l); setLanguageChosen(true) }} label="Explanations in" />
+            : <LanguageAsk title="Before you start: should Jara explain your answers in English or Pidgin?" note="Questions stay in exam English. You can change this any time." onChosen={(l) => { setLanguage(l); setLanguageChosen(true) }} />}
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-forest/10 pt-5"><div><p className="font-bold">G$ {pick.priceGd} for this paper</p><p className="mt-1 text-sm text-forest/60">AI jar: G$ {home.balanceGd.toLocaleString(undefined, { maximumFractionDigits: 2 })}{home.creditGd ? ` + G$ ${home.creditGd.toLocaleString(undefined, { maximumFractionDigits: 2 })} Jara credit` : ''} · Resume and retake free</p></div><button className={primary} disabled={busy || !home.connected || shortfall > 0 || !languageChosen}>{busy ? `Preparing ${pick.questions} questions…` : 'Start practice'}</button></div>
           {home.connected && shortfall > 0 && source && <button type="button" disabled={busy} onClick={() => void topUpAiJar(shortfall, source.kind)} className={`${secondary} w-full`}>Move G$ {Math.ceil(shortfall)} from {source.label} to your AI jar</button>}
           {busy && <p role="status" className="text-sm text-forest/70">Preparing and checking your complete paper. This may take a minute.</p>}
           {(!home.connected || (shortfall > 0 && !source)) && <p className="text-sm"><Link className="font-semibold underline" href="/app">{!home.connected ? 'Connect your account' : 'Claim your daily G$'}</Link> to start a new practice.</p>}

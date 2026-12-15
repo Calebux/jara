@@ -10,7 +10,7 @@ import { AI_TOOLS } from '@/lib/ai-tools'
 import { EXAM_OPTIONS, EXAM_QUESTION_COUNT, EXAM_SIZES, isExamSize } from '@/lib/exam-paper'
 import { ensureRefCode } from '@/lib/users'
 import { serverConfig } from '@/lib/env'
-import { getLanguage } from '@/lib/language'
+import { getLanguageChoice } from '@/lib/language'
 import { MATERIAL_MAX } from '@/lib/exam-generator'
 
 export const dynamic = 'force-dynamic'
@@ -19,14 +19,14 @@ export const maxDuration = 180
 async function get() {
   const user = await requireUser()
   if (user instanceof NextResponse) return user
-  const [sessions, progress, snap, ref, language] = await Promise.all([listExamSessions(user.id), examProgress(user.id), snapshot(user), ensureRefCode(user), getLanguage(user.id)])
+  const [sessions, progress, snap, ref, lang] = await Promise.all([listExamSessions(user.id), examProgress(user.id), snapshot(user), ensureRefCode(user), getLanguageChoice(user.id)])
   // Other jars with G$ in them, largest first, so a new user can move some into the AI jar in one tap.
   const movable = [
     ...(snap.freeGd > 0 ? [{ kind: 'free', label: 'Unassigned', balanceGd: snap.freeGd }] : []),
     ...snap.jars.filter((j) => j.kind !== 'ai' && j.balanceGd > 0).map((j) => ({ kind: j.kind as string, label: j.label, balanceGd: j.balanceGd })),
   ].sort((a, b) => b.balanceGd - a.balanceGd)
   return NextResponse.json({
-    sessions, progress, language, materialMax: MATERIAL_MAX, connected: user.connected, balanceGd: snap.jars.find((j) => j.kind === 'ai')?.balanceGd ?? 0, creditGd: snap.creditGd,
+    sessions, progress, language: lang.language, languageChosen: lang.chosen, materialMax: MATERIAL_MAX, connected: user.connected, balanceGd: snap.jars.find((j) => j.kind === 'ai')?.balanceGd ?? 0, creditGd: snap.creditGd,
     priceGd: AI_TOOLS.exam.priceGd, questionCount: EXAM_QUESTION_COUNT, exams: EXAM_OPTIONS,
     sizes: { quick: { questions: EXAM_SIZES.quick.questions, priceGd: EXAM_SIZES.quick.priceGd }, full: { questions: EXAM_QUESTION_COUNT, priceGd: AI_TOOLS.exam.priceGd } },
     movable, inviteLink: `${serverConfig().appUrl}/app?ref=${ref}`,

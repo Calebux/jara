@@ -12,6 +12,12 @@ export async function getLanguage(userId: string): Promise<Language> {
   return r.rows[0]?.language === 'pcm' ? 'pcm' : 'en'
 }
 
+/** The language, and whether the student has picked one yet (new students are asked once). */
+export async function getLanguageChoice(userId: string): Promise<{ language: Language; chosen: boolean }> {
+  const value = (await run('SELECT language FROM users WHERE id = ?', [userId])).rows[0]?.language
+  return { language: value === 'pcm' ? 'pcm' : 'en', chosen: isLanguage(value) }
+}
+
 export async function setLanguage(userId: string, language: Language) {
   await run('UPDATE users SET language = ? WHERE id = ?', [language, userId])
 }

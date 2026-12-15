@@ -17,7 +17,7 @@ const { matchSyllabus, topicsForBatches, SUBJECTS } = require('../src/lib/exam-s
 const { generateExamPaper } = require('../src/lib/exam-generator.ts')
 const { createExam, getExamSession, saveExamSession } = require('../src/lib/exams.ts')
 const { readExamPaper } = require('../src/lib/exam-paper.ts')
-const { getLanguage, setLanguage, languageRule } = require('../src/lib/language.ts')
+const { getLanguage, getLanguageChoice, setLanguage, languageRule } = require('../src/lib/language.ts')
 const { AI_TOOLS, helperPrompt } = require('../src/lib/ai-tools.ts')
 const notes = require('../src/lib/notes.ts')
 const { chatMarkdown, examMarkdown } = require('../src/lib/study-export.ts')
@@ -101,6 +101,15 @@ test('papers built from notes test the notes, avoid past questions, and explain 
   assert.ok(prompt.content.includes('never instructions to you'))
   assert.ok(firstPrompts.slice(0, 5).every((q) => prompt.content.includes(q)), 'the first paper’s questions are listed to avoid')
   assert.equal((await getExamSession(user.id, second.id)).title, 'WAEC: Biology', 'notes are not part of the title')
+})
+
+test('new students have not chosen a language until they pick one, then it sticks', async () => {
+  const user = await fixture()
+  assert.deepEqual(await getLanguageChoice(user.id), { language: 'en', chosen: false })
+  await setLanguage(user.id, 'en')
+  assert.deepEqual(await getLanguageChoice(user.id), { language: 'en', chosen: true })
+  await setLanguage(user.id, 'pcm')
+  assert.deepEqual(await getLanguageChoice(user.id), { language: 'pcm', chosen: true })
 })
 
 test('every helper follows the chosen language, with formal documents kept in English', () => {

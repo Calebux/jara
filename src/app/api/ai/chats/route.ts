@@ -4,18 +4,19 @@ import { listChats } from '@/lib/ai-chat'
 import { AI_TOOLS, followUpPrice, type AiToolId } from '@/lib/ai-tools'
 import { snapshot } from '@/lib/jars'
 import { requireUser } from '@/lib/session'
-import { getLanguage } from '@/lib/language'
+import { getLanguageChoice } from '@/lib/language'
 
 export const dynamic = 'force-dynamic'
 
 async function get() {
   const user = await requireUser()
   if (user instanceof NextResponse) return user
-  const [chats, snap, language] = await Promise.all([listChats(user.id), snapshot(user), getLanguage(user.id)])
+  const [chats, snap, lang] = await Promise.all([listChats(user.id), snapshot(user), getLanguageChoice(user.id)])
   return NextResponse.json({
     user: { name: user.name, connected: user.connected },
     chats,
-    language,
+    language: lang.language,
+    languageChosen: lang.chosen,
     balanceGd: snap.totalGd,
     aiJarGd: snap.jars.find((j) => j.kind === 'ai')?.balanceGd ?? 0,
     creditGd: snap.creditGd,
