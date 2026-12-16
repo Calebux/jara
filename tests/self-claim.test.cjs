@@ -69,6 +69,17 @@ test('the scheduled server claim waits for the window, only for upgraded users',
   assert.equal(selfClaim.selfClaimHoldUntil(await users.getUserById(legacy.id), period), null)
 })
 
+test('inside the window, a claim the person asks for (button, Telegram, run now) waits for their own claim too', async () => {
+  require('../src/lib/wallet-authorization.ts').authorizedUser = async (u) => u // the on-chain link check
+  const { runDaily } = require('../src/lib/daily.ts')
+  const user = await person()
+  const r = await runDaily(user)
+  assert.equal(r.claimStatus, 'self_claim_window')
+  assert.equal(r.claimed, 0n)
+  assert.match(r.claimMessage, /approve in your wallet/)
+  assert.deepEqual(await claims(user), [])
+})
+
 test('a wallet with enough CELO gets the call to sign and no top-up', async () => {
   const user = await person()
   const ready = await selfClaim.prepareSelfClaim(user)
