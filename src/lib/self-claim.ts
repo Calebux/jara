@@ -22,10 +22,11 @@ export const dailyClaimAbi = parseAbi([
 
 /**
  * Hours Jara leaves each claim period to the person before claiming for them (periods are 24 hours).
- * 23.5 puts the safety-net claim half an hour before GoodDollar's day resets, so the person has
- * almost the whole day to claim themselves and still never loses a day's G$.
+ * 20.5 leaves the person most of the day (until 09:30 Lagos; the day resets at 13:00) and still gives
+ * the hourly claims job (scripts/claims-cron.mjs, at :05) three runs before the reset: one run can't
+ * claim for ~200 people, so a later window would let some of them lose that day's G$.
  */
-export const SELF_CLAIM_HOURS = 23.5
+export const SELF_CLAIM_HOURS = 20.5
 
 /** One-off G$ bonus for the first claim someone makes from their own wallet (paid by rewards.ts). */
 export const FIRST_SELF_CLAIM_BONUS_GD = 100

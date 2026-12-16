@@ -64,8 +64,8 @@ const claims = async (user) => (await run("SELECT operation_id, amount_wei, titl
 
 test('the scheduled server claim waits for the window, only for upgraded users', async () => {
   const user = await person()
-  // Half an hour before GoodDollar's day resets: 23.5 hours after it starts.
-  assert.equal(selfClaim.selfClaimHoldUntil(user, period), period.startsAt + 23.5 * HOUR)
+  // 20.5 hours after the period starts, leaving three hourly claim runs before GoodDollar's day resets.
+  assert.equal(selfClaim.selfClaimHoldUntil(user, period), period.startsAt + 20.5 * HOUR)
   const legacy = await users.createUser()
   assert.equal(selfClaim.selfClaimHoldUntil(await users.getUserById(legacy.id), period), null)
 })
