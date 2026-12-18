@@ -180,6 +180,9 @@ export async function recordClaim(user: User, c: { recordId: string; hash: strin
     const logged = await tx.execute({ sql: `INSERT OR IGNORE INTO activity(user_id, type, amount_wei, tx_hash, title, detail, operation_id, created_at) VALUES (?, 'claim', ?, ?, ?, ?, ?, ?)`, args: [user.id, String(c.amount), c.hash, c.title ?? `Claimed ${gd(c.amount)} UBI`, feeGd > 0n ? `Celo network fee ${gd(feeGd)}, repaid from your claimed G$` : null, c.recordId, Date.now()] })
     if (!logged.rowsAffected) return // already recorded: never move the streak or charge the fee twice
     await tx.execute({ sql: 'UPDATE users SET streak = ?, last_claim_day = ? WHERE id = ?', args: [streak, today, user.id] })
+    // Half of a claim goes to the AI jar when the jars are next filled (jars.ts syncJars); other G$ doesn't.
+    const unsplit = (await tx.execute({ sql: 'SELECT claim_unsplit_wei FROM users WHERE id = ?', args: [user.id] })).rows[0]
+    await tx.execute({ sql: 'UPDATE users SET claim_unsplit_wei = ? WHERE id = ?', args: [String(BigInt(String(unsplit?.claim_unsplit_wei ?? '0')) + c.amount), user.id] })
     if (feeGd > 0n) {
       const row = (await tx.execute({ sql: 'SELECT gas_owed_wei FROM users WHERE id = ?', args: [user.id] })).rows[0]
       await tx.execute({ sql: 'UPDATE users SET gas_owed_wei = ? WHERE id = ?', args: [String(BigInt(String(row?.gas_owed_wei ?? '0')) + feeGd), user.id] })

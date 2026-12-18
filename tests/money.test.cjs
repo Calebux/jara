@@ -382,6 +382,22 @@ test('scheduled claims pause after a week away from Jara; opening Jara turns the
   assert.equal((await users.getUserById(fresh.id)).lastSeenAt, fresh.lastSeenAt + 11 * 60_000)
 })
 
+test('half of a daily claim goes to the AI jar; G$ people are sent goes to the Airtime jar', async () => {
+  const { runDaily } = require('../src/lib/daily.ts')
+  const user = await fixture({}, 0)
+  const claim = await runDaily(user)
+  assert.ok(claim.claimed > 0n)
+  assert.equal(await balance(user, 'ai'), claim.claimed / 2n)
+  assert.equal(await balance(user, 'airtime'), claim.claimed - claim.claimed / 2n)
+
+  // A transfer (rewards day, a referral payout, a deposit) is all airtime, none to the AI jar.
+  await chain.mockDeposit(user.agentAddress, amount(500))
+  await jars.syncJars(await users.getUserById(user.id))
+  assert.equal(await balance(user, 'ai'), claim.claimed / 2n)
+  assert.equal(await balance(user, 'airtime'), claim.claimed - claim.claimed / 2n + amount(500))
+  assert.equal(String((await run('SELECT claim_unsplit_wei FROM users WHERE id = ?', [user.id])).rows[0].claim_unsplit_wei), '0')
+})
+
 test('reward payout with a lost receipt is recovered without paying twice', async () => {
   const user = await fixture()
   const { collectRewards } = require('../src/lib/rewards.ts')
