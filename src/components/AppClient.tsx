@@ -82,7 +82,7 @@ interface State {
   aiRuns: { id: number; tool: string; input: string; output: string; costGd: number; demo: boolean; createdAt: number }[]
   aiTools: { id: string; name: string; blurb: string; priceGd: number; placeholder: string }[]
   rewards: { earnedGd: number; items: { title: string; detail: string; amountGd: number; done: boolean; progress: number }[] }
-  referrals: { name: string; joinedAt: number; status: 'joined' | 'verified' | 'rewarded' }[]
+  referrals: { name: string; joinedAt: number; status: 'joined' | 'waiting' | 'verified' | 'rewarded' }[]
   referralReward?: InviteRewardState | null
   jobs: {
     exam: { on: boolean; exam: string | null; subjects: string[]; date: string | null; daysLeft: number | null; drillsDone: number; priceGd: number; options: string[] }
@@ -2303,6 +2303,7 @@ function RewardsCard({ state, flash, onPay }: { state: State; flash: (t: string)
 
 const REFERRAL_STATUS = {
   joined: { text: 'Joined · needs to finish setup', tone: 'text-ink/50' },
+  waiting: { text: 'Verified · needs to send their free airtime', tone: 'text-ink/50' },
   verified: { text: 'Verified · reward on its way', tone: 'text-mandarin' },
   rewarded: { text: `+G$ ${gdFmt(100)} paid`, tone: 'text-forest' },
 } as const
@@ -2330,7 +2331,7 @@ function Referrals({ list }: { list: State['referrals'] }) {
           ))}
         </ul>
       )}
-      {list.some((r) => r.status === 'joined') && <p className="mt-2 text-xs text-ink/50">A friend counts once they verify on GoodDollar and finish setting up Jara.</p>}
+      {list.some((r) => r.status === 'joined' || r.status === 'waiting') && <p className="mt-2 text-xs text-ink/50">A friend counts once they verify on GoodDollar and buy anything in Jara. Sending their free ₦100 airtime counts.</p>}
     </div>
   )
 }
