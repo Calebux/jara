@@ -40,12 +40,6 @@ async function person({ root, connected = true } = {}) {
   await users.updateUser(user.id, { connected, rootAddress: root ?? rootOf(user.id) })
   return users.getUserById(user.id)
 }
-async function claimedFromWallet(user) {
-  await run("INSERT INTO activity (user_id, type, status, amount_wei, title, operation_id, created_at) VALUES (?, 'claim', 'done', ?, 'Claimed G$ 120 UBI from your wallet', ?, ?)", [user.id, String(parseEther('120')), `claim:${user.id}:${period.id}`, Date.now()])
-}
-async function claimedByJara(user) {
-  await run("INSERT INTO activity (user_id, type, status, amount_wei, title, operation_id, created_at) VALUES (?, 'claim', 'done', ?, 'Claimed G$ 120 UBI', ?, ?)", [user.id, String(parseEther('120')), `claim:${user.id}:${period.id}`, Date.now()])
-}
 const airtime = (user) => credit.creditWei(user.id, undefined, 'airtime')
 
 test('the welcome airtime is given once per GoodDollar identity, as airtime-only credit', async () => {
@@ -72,42 +66,6 @@ test('the welcome airtime is given once per GoodDollar identity, as airtime-only
 })
 
 const DAY = 24 * HOUR
-const G200 = parseEther('200')
-
-test('Claim Week: G$ 200 airtime credit for each day someone claims their own G$, once per identity per day', async () => {
-  const a = await person()
-  assert.equal((await claimWeek.grantClaimDay(a)).added, false, 'nothing before they claim')
-  const b = await person()
-  await claimedByJara(b)
-  assert.equal((await claimWeek.grantClaimDay(b)).added, false, 'a claim Jara made for them doesn’t count')
-
-  await claimedFromWallet(a)
-  assert.deepEqual(await claimWeek.grantClaimDay(a), { added: true, gd: 200 })
-  assert.equal((await claimWeek.grantClaimDay(a)).added, false)
-  assert.equal(await airtime(a), G200)
-  assert.equal(await credit.creditWei(a.id), 0n, 'airtime-only credit')
-  assert.equal((await claimWeek.claimWeekState(a)).claimedToday, true)
-
-  const twin = await person({ root: a.rootAddress })
-  await claimedFromWallet(twin)
-  assert.equal((await claimWeek.grantClaimDay(twin)).added, false, 'one per identity per day')
-
-  // Next claim day: another G$ 200.
-  period = { id: `ubi-next-${Math.random()}`, startsAt: Date.now(), endsAt: Date.now() + DAY }
-  assert.equal((await claimWeek.claimWeekState(a)).claimedToday, false)
-  await claimedFromWallet(a)
-  assert.equal((await claimWeek.grantClaimDay(a)).added, true)
-  assert.equal(await airtime(a), G200 * 2n)
-
-  // Outside its dates, nothing.
-  const end = process.env.CLAIM_WEEK_END_AT
-  try {
-    process.env.CLAIM_WEEK_END_AT = String(Date.now() - 1000)
-    period = { id: `ubi-late-${Math.random()}`, startsAt: Date.now(), endsAt: Date.now() + DAY }
-    await claimedFromWallet(a)
-    assert.equal((await claimWeek.grantClaimDay(a)).added, false)
-  } finally { process.env.CLAIM_WEEK_END_AT = end }
-})
 
 // A claim from the person's own wallet (or Jara's, with byJara) at a given time.
 async function claimAt(user, at, byJara = false) {
@@ -115,8 +73,21 @@ async function claimAt(user, at, byJara = false) {
   await run("INSERT INTO activity (user_id, type, status, amount_wei, title, operation_id, created_at) VALUES (?, 'claim', 'done', ?, ?, ?, ?)",
     [user.id, String(parseEther('120')), byJara ? 'Claimed G$ 120 UBI' : 'Claimed G$ 120 UBI from your wallet', `claim:${user.id}:${id}`, at])
 }
+async function boughtAt(user, at) {
+  await run("INSERT INTO activity (user_id, type, jar, status, amount_wei, title, operation_id, created_at) VALUES (?, 'pay', 'airtime', 'done', ?, 'Airtime', ?, ?)", [user.id, String(parseEther('50')), `pay-${Math.random()}`, at])
+}
+const ngnWei = async (ngn) => ((await price.gdForNgn(ngn)) * 103n) / 100n
 
-test('Claim Week leaderboard: most days first, ties to whoever got there first, one row per identity, the week’s claims only', async () => {
+test('Claim Week: a fixed ₦20,000 pool a week, split ₦10,000 / ₦5,000 / ₦5,000', () => {
+  const cfg = claimWeek.claimWeekConfig()
+  assert.equal(cfg.poolNgn, 20000)
+  assert.deepEqual(cfg.topPrizesNgn, [4000, 2500, 1500, 1000, 1000])
+  assert.equal(cfg.spendersNgn, 5000)
+  assert.equal(cfg.streakNgn, 5000)
+  assert.equal(cfg.topPrizesNgn.reduce((a, b) => a + b, 0) + cfg.spendersNgn + cfg.streakNgn, 20000)
+})
+
+test('Claim Week board: most days first, ties to whoever got there first, one row per identity, own claims only, the week’s claims only', async () => {
   const week = claimWeek.weekOf(Date.now() - 14 * DAY)
   const [x, y, z, j] = [await person(), await person(), await person(), await person()]
   await users.updateUser(x.id, { name: 'Ada Obi Nwosu' })
@@ -125,43 +96,59 @@ test('Claim Week leaderboard: most days first, ties to whoever got there first, 
   for (let d = 0; d < 3; d++) await claimAt(y, week.start + d * DAY + 2 * HOUR) // same count, later
   await claimAt(z, week.start + HOUR)
   const zTwin = await person({ root: z.rootAddress })
-  await claimAt(zTwin, week.start + DAY + HOUR) // same identity: counts with z
+  await claimAt(zTwin, week.start + 3 * DAY + HOUR) // same identity: counts with z
   for (let d = 0; d < 5; d++) await claimAt(j, week.start + d * DAY, true) // Jara's claims don't count
   await claimAt(x, week.end + HOUR) // next week
   await claimAt(y, week.start - HOUR) // week before
 
-  const board = await claimWeek.leaderboard(week)
-  const ours = board.filter((r) => [x, y, z].some((u) => u.rootAddress.toLowerCase() === r.root.toLowerCase()))
-  assert.deepEqual(ours.map((r) => [r.name, r.days]), [['Ada O.', 3], ['bisi', 3], [claimWeek.boardName(null, ours[2].root), 2]])
+  const list = await claimWeek.players(week)
+  const ours = list.filter((r) => [x, y, z].some((u) => u.rootAddress.toLowerCase() === r.root.toLowerCase()))
+  assert.deepEqual(ours.map((r) => [r.name, r.days, r.streak]), [['Ada O.', 3, 3], ['bisi', 3, 3], [claimWeek.boardName(null, ours[2].root), 2, 1]])
   assert.ok(ours[0].rank < ours[1].rank && ours[1].rank < ours[2].rank)
-  assert.equal(board.some((r) => r.root.toLowerCase() === j.rootAddress.toLowerCase()), false)
+  assert.equal(list.some((r) => r.root.toLowerCase() === j.rootAddress.toLowerCase()), false)
   assert.match(claimWeek.boardName(null, '0x1234567890abcdef1234567890abcdef12345678'), /^0x1234…5678$/)
 })
 
-test('Claim Week prize: the top places get ₦1,000 airtime once, the first time they open Jara after the week', async () => {
+test('Claim Week prizes: top 5 claimers, shoppers and streaks share a fixed pool, added once after the week', async () => {
   const week = claimWeek.weekOf(Date.now() - 21 * DAY)
   const after = week.end + HOUR
-  const [first, second, third] = [await person(), await person(), await person()]
-  for (let d = 0; d < 6; d++) await claimAt(first, week.start + d * DAY + 30_000)
-  for (let d = 0; d < 5; d++) await claimAt(second, week.start + d * DAY + 30_000)
-  await claimAt(third, week.start + 30_000)
-  const places = process.env.CLAIM_WEEK_PLACES
-  try {
-    process.env.CLAIM_WEEK_PLACES = '2'
-    const prize = ((await price.gdForNgn(1000)) * 103n) / 100n
-    assert.deepEqual(await claimWeek.grantLastWeekPrize(first, after), { rank: 1, days: 6, won: true, added: true })
-    assert.equal(await airtime(first), prize)
-    assert.deepEqual(await claimWeek.grantLastWeekPrize(first, after), { rank: 1, days: 6, won: true, added: true })
-    assert.equal(await airtime(first), prize, 'only once')
-    assert.equal((await claimWeek.grantLastWeekPrize(second, after)).won, true)
-    assert.deepEqual(await claimWeek.grantLastWeekPrize(third, after), { rank: 3, days: 1, won: false, added: false })
-    assert.equal(await airtime(third), 0n)
-    assert.equal(await claimWeek.grantLastWeekPrize(await person(), after), null, 'didn’t take part')
-    // During the week itself there's no prize yet.
-    assert.equal(await claimWeek.grantLastWeekPrize(third, week.start + DAY), null)
-    const totals = await claimWeek.claimWeekTotals()
-    assert.ok(totals.prizes >= 2)
-  } finally { process.env.CLAIM_WEEK_PLACES = places }
+  const t = (d, h = 1) => week.start + d * DAY + h * 60_000
+  const [first, second, shopper, streaker, idle] = [await person(), await person(), await person(), await person(), await person()]
+  for (let d = 0; d < 7; d++) await claimAt(first, t(d))           // 7 days in a row: #1 and a streak
+  for (const d of [0, 1, 3, 4, 6]) await claimAt(second, t(d, 2))  // 5 days, longest run 2, no streak
+  for (let i = 0; i < 5; i++) await boughtAt(shopper, t(i))         // 5 purchases, no claims
+  for (let d = 1; d < 6; d++) await claimAt(streaker, t(d, 3))      // 5 days in a row, done a day before `second`: #2 and a streak
+  await boughtAt(idle, t(0))
+
+  const list = await claimWeek.players(week)
+  const won = (u) => claimWeek.prizesFor(list, u.rootAddress)
+  assert.deepEqual(won(first), { top: { rank: 1, ngn: 4000 }, spenderNgn: 0, streakNgn: 2500, totalNgn: 6500 })
+  assert.deepEqual(won(second), { top: { rank: 3, ngn: 1500 }, spenderNgn: 0, streakNgn: 0, totalNgn: 1500 })
+  assert.deepEqual(won(streaker), { top: { rank: 2, ngn: 2500 }, spenderNgn: 0, streakNgn: 2500, totalNgn: 5000 })
+  assert.deepEqual(won(shopper), { top: null, spenderNgn: 5000, streakNgn: 0, totalNgn: 5000 })
+  assert.deepEqual(won(idle), { top: null, spenderNgn: 0, streakNgn: 0, totalNgn: 0 })
+
+  const r = await claimWeek.grantLastWeekPrizes(first, after)
+  assert.equal(r.totalNgn, 6500)
+  assert.equal(r.added, true)
+  const expected = (await ngnWei(4000)) + (await ngnWei(2500))
+  assert.equal(await airtime(first), expected)
+  await claimWeek.grantLastWeekPrizes(first, after)
+  assert.equal(await airtime(first), expected, 'only once')
+  await claimWeek.grantLastWeekPrizes(shopper, after)
+  assert.equal(await airtime(shopper), await ngnWei(5000))
+  await claimWeek.grantLastWeekPrizes(idle, after)
+  assert.equal(await airtime(idle), 0n)
+  assert.equal(await claimWeek.grantLastWeekPrizes(await person(), after), null, 'didn’t take part')
+  assert.equal(await claimWeek.grantLastWeekPrizes(first, week.start + DAY), null, 'no prize during the week itself')
+  assert.ok((await claimWeek.claimWeekTotals()).prizes >= 3)
+
+  // This week's view: where they stand.
+  const s = await claimWeek.claimWeekState(first, week.start + 6 * DAY + 2 * HOUR)
+  assert.equal(s.poolNgn, 20000)
+  assert.equal(s.me.days, 7)
+  assert.equal(s.me.rank, 1)
+  assert.equal(s.winning.totalNgn, 6500)
 })
 
 test('airtime credit pays for airtime and data, never Jara AI or electricity, and refunds go back to it', async () => {
