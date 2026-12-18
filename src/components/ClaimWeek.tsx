@@ -1,12 +1,14 @@
 'use client'
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { clientRequest } from '@/lib/client-request'
 import { EXAM_OPTIONS } from '@/lib/exam-paper'
 import { readApiResponse } from '@/lib/api-response'
 import type { ClaimWeekState } from '@/lib/claim-week'
 import { Icon } from './Icon'
+import { useSheetDialog } from './useSheetDialog'
 
 // Claim Week, Jara's weekly bounty (lib/claim-week.ts): one fixed prize pool of airtime or data a week and
 // four ways to win: top claimers, shoppers, daily streaks and study. Like a game, the card shows what to
@@ -34,7 +36,7 @@ export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBu
   onTurnOn: () => void
   /** Open the airtime sheet for this many naira. */
   onBuy?: (amountNgn: number) => void
-  /** On its own page: shown before the start too, with the board and rules open. */
+  /** On its own page: shown before the start and after the end too. */
   page?: boolean
 }) {
   const router = useRouter()
@@ -43,6 +45,8 @@ export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBu
   const [error, setError] = useState('')
   const [exam, setExam] = useState<string>('JAMB')
   const [subject, setSubject] = useState('')
+  const [board, setBoard] = useState(false)
+  const closeBoard = useCallback(() => setBoard(false), [])
   const load = useCallback(() => {
     call<ClaimWeekState>('/api/claim-week').then(setW).catch(() => setW(null))
   }, [])
@@ -170,27 +174,11 @@ export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBu
         )}
         {credit > 0 && credit < 50 && <p className="text-xs text-ink/55">{naira(credit)} free airtime saved. Airtime and data start from ₦50, so it adds up with your next prize.</p>}
 
-        <details open={page} className="group rounded-2xl border border-forest/15">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-bold text-forest">
-            <span>Leaderboard, prizes and rules</span>
-            <span aria-hidden="true" className="transition group-open:rotate-180">⌄</span>
-          </summary>
-          <div className="border-t border-forest/10">
-            {w.top.length === 0 ? (
-              <p className="px-4 py-4 text-sm text-ink/55">No claims yet this week. Be the first on the board!</p>
-            ) : (
-              <ol>
-                {w.top.map((r) => <Row key={r.rank} rank={r.rank} name={r.me ? `${r.name} (you)` : r.name} days={r.days} me={r.me} />)}
-                {w.me.rank && w.me.rank > w.top.length && <><li className="px-4 py-1 text-center text-xs text-ink/35">…</li><Row rank={w.me.rank} name="You" days={w.me.days} me /></>}
-              </ol>
-            )}
-            <div className="grid gap-1.5 border-t border-forest/10 px-4 py-3 text-xs leading-relaxed text-ink/60">
-              <p><b>Top {places} claimers:</b> {w.topPrizesNgn.map(naira).join(' · ')}.</p>
-              <p><b>Shoppers, streak and study:</b> each prize is shared equally by everyone who qualifies{w.spenders || w.streakers || w.students ? ` (so far: ${w.spenders} shoppers, ${w.streakers} on a streak, ${w.students} studying)` : ''}. The quick 5-question practice counts.</p>
-              <p className="text-ink/45">GoodDollar-verified only, one entry per GoodDollar account. Only claims you make yourself count. Weeks run Monday 1 PM to Monday 1 PM (Nigeria time); a tie goes to whoever got there first. Prizes are free credit for airtime or data in Jara and can’t be withdrawn.</p>
-            </div>
-          </div>
-        </details>
+        <button type="button" onClick={() => setBoard(true)} className="flex min-h-12 items-center justify-between gap-3 rounded-2xl border border-forest/15 px-4 text-left text-sm font-bold text-forest hover:bg-[#f4f5ef]">
+          <span>🏆 See the leaderboard{w.me.rank ? ` · you’re #${w.me.rank}` : ''}</span>
+          <Icon name="arrow" className="h-4 w-4 shrink-0" />
+        </button>
+        {board && createPortal(<Leaderboard w={w} onClose={closeBoard} />, document.body)}
       </div>
     </section>
   )
@@ -219,12 +207,67 @@ function Way({ icon, title, prize, rule, you, hit }: { icon: string; title: stri
   )
 }
 
-function Row({ rank, name, days, me }: { rank: number; name: string; days: number; me: boolean }) {
+/** The leaderboard pop-up: everything happening this week, on top of the page. */
+function Leaderboard({ w, onClose }: { w: ClaimWeekState; onClose: () => void }) {
+  const ref = useSheetDialog(onClose)
+  const shared: { icon: string; title: string; ngn: number; count: number; you: boolean }[] = [
+    { icon: '🛍️', title: 'Shoppers', ngn: w.spendersNgn, count: w.spenders, you: w.winning.spenderNgn > 0 },
+    { icon: '🔥', title: `${w.streakNeeded}-day streak`, ngn: w.streakNgn, count: w.streakers, you: w.winning.streakNgn > 0 },
+    { icon: '🎓', title: 'Study', ngn: w.studyNgn, count: w.students, you: w.winning.studyNgn > 0 },
+  ]
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-6" onClick={onClose}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label="Claim Week leaderboard" tabIndex={-1} onClick={(e) => e.stopPropagation()}
+        className="max-h-[88vh] w-full overflow-y-auto rounded-t-3xl bg-cream pb-[max(16px,env(safe-area-inset-bottom))] shadow-2xl outline-none sm:max-w-lg sm:rounded-3xl sm:pb-4">
+        <div className="sticky top-0 z-10 flex items-start justify-between gap-3 bg-forest px-5 py-4 text-cream">
+          <div>
+            <p className="text-[11px] font-bold tracking-[0.14em] text-crest uppercase">Leaderboard · this week</p>
+            <p className="mt-1 text-sm text-cream/80">{when(w.weekStart)} to {when(w.weekEnd)} · {w.players} {w.players === 1 ? 'player' : 'players'}</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-cream/10"><Icon name="x" className="h-5 w-5" /></button>
+        </div>
+
+        <div className="grid gap-4 p-5">
+          <div className="overflow-hidden rounded-2xl border border-forest/15 bg-white">
+            <p className="border-b border-forest/10 px-4 py-2.5 text-xs font-bold tracking-wider text-ink/45 uppercase">🏆 Top {w.topPrizesNgn.length} claimers</p>
+            {w.top.length === 0 ? (
+              <p className="px-4 py-4 text-sm text-ink/55">No claims yet this week. Be the first on the board!</p>
+            ) : (
+              <ol>
+                {w.top.map((r) => <Row key={r.rank} rank={r.rank} name={r.me ? `${r.name} (you)` : r.name} days={r.days} me={r.me} prize={w.topPrizesNgn[r.rank - 1]} />)}
+                {w.me.rank && w.me.rank > w.top.length && <><li className="px-4 py-1 text-center text-xs text-ink/35">…</li><Row rank={w.me.rank} name="You" days={w.me.days} me /></>}
+              </ol>
+            )}
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-forest/15 bg-white">
+            <p className="border-b border-forest/10 px-4 py-2.5 text-xs font-bold tracking-wider text-ink/45 uppercase">Shared prizes · qualified so far</p>
+            <ul>
+              {shared.map((x) => (
+                <li key={x.title} className={`flex items-center gap-3 px-4 py-2.5 text-sm ${x.you ? 'bg-crest/25' : ''}`}>
+                  <span aria-hidden="true" className="w-7 shrink-0 text-center">{x.icon}</span>
+                  <span className="min-w-0 flex-1"><b>{x.title}</b> <span className="text-ink/50">· {naira(x.ngn)} shared</span>{x.you ? <span className="block text-xs font-bold text-forest">✓ You qualify</span> : null}</span>
+                  <span className="shrink-0 font-semibold">{x.count} {x.count === 1 ? 'person' : 'people'}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {w.phase === 'live' && <p className="text-sm font-bold text-forest">{w.winning.totalNgn > 0 ? `If the week ended now, you’d win ${naira(w.winning.totalNgn)} of airtime or data.` : 'Do today’s missions to get on the prize list.'}</p>}
+
+          <p className="text-[11px] leading-relaxed text-ink/50">GoodDollar-verified only, one entry per GoodDollar account. Only claims you make yourself count. Weeks run Sunday 1 PM to Sunday 1 PM (Nigeria time); a tie goes to whoever got there first; shared prizes are split equally. Prizes are free credit for airtime or data in Jara and can’t be withdrawn.</p>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Row({ rank, name, days, me, prize }: { rank: number; name: string; days: number; me: boolean; prize?: number }) {
   return (
     <li className={`flex items-center gap-3 px-4 py-2.5 text-sm ${me ? 'bg-crest/25 font-bold' : ''}`}>
       <span className="w-7 shrink-0 text-center font-bold text-ink/55">{medal(rank) ?? `#${rank}`}</span>
       <span className="min-w-0 flex-1 truncate">{name}</span>
-      <span className="shrink-0 font-semibold">{days} day{days === 1 ? '' : 's'}</span>
+      <span className="shrink-0 text-right font-semibold">{days} day{days === 1 ? '' : 's'}{prize ? <span className="block text-[11px] font-bold text-forest">{naira(prize)}</span> : null}</span>
     </li>
   )
 }
