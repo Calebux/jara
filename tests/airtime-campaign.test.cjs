@@ -72,9 +72,9 @@ test('the welcome airtime is given once per GoodDollar identity, as airtime-only
 })
 
 const DAY = 24 * HOUR
-const G1000 = parseEther('1000')
+const G200 = parseEther('200')
 
-test('Claim Week: G$ 1,000 airtime credit for each day someone claims their own G$, once per identity per day', async () => {
+test('Claim Week: G$ 200 airtime credit for each day someone claims their own G$, once per identity per day', async () => {
   const a = await person()
   assert.equal((await claimWeek.grantClaimDay(a)).added, false, 'nothing before they claim')
   const b = await person()
@@ -82,9 +82,9 @@ test('Claim Week: G$ 1,000 airtime credit for each day someone claims their own 
   assert.equal((await claimWeek.grantClaimDay(b)).added, false, 'a claim Jara made for them doesn’t count')
 
   await claimedFromWallet(a)
-  assert.deepEqual(await claimWeek.grantClaimDay(a), { added: true, gd: 1000 })
+  assert.deepEqual(await claimWeek.grantClaimDay(a), { added: true, gd: 200 })
   assert.equal((await claimWeek.grantClaimDay(a)).added, false)
-  assert.equal(await airtime(a), G1000)
+  assert.equal(await airtime(a), G200)
   assert.equal(await credit.creditWei(a.id), 0n, 'airtime-only credit')
   assert.equal((await claimWeek.claimWeekState(a)).claimedToday, true)
 
@@ -92,12 +92,12 @@ test('Claim Week: G$ 1,000 airtime credit for each day someone claims their own 
   await claimedFromWallet(twin)
   assert.equal((await claimWeek.grantClaimDay(twin)).added, false, 'one per identity per day')
 
-  // Next claim day: another G$ 1,000.
+  // Next claim day: another G$ 200.
   period = { id: `ubi-next-${Math.random()}`, startsAt: Date.now(), endsAt: Date.now() + DAY }
   assert.equal((await claimWeek.claimWeekState(a)).claimedToday, false)
   await claimedFromWallet(a)
   assert.equal((await claimWeek.grantClaimDay(a)).added, true)
-  assert.equal(await airtime(a), G1000 * 2n)
+  assert.equal(await airtime(a), G200 * 2n)
 
   // Outside its dates, nothing.
   const end = process.env.CLAIM_WEEK_END_AT

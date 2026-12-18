@@ -8,7 +8,7 @@ import type { User } from './users'
 
 // Claim Week: a weekly bounty for claiming your own G$ every day (it replaced the daily ₦50 spin).
 //   - Each day someone claims their own daily G$ from their own wallet (self-claim.ts), they get
-//     G$ CLAIM_WEEK_DAILY_GD (default 1,000) of airtime credit, once per GoodDollar identity per claim day.
+//     G$ CLAIM_WEEK_DAILY_GD (default 200) of airtime credit, once per GoodDollar identity per claim day.
 //   - A leaderboard counts those days, Monday to Monday at 1 PM Nigeria time (12:00 UTC, when the
 //     GoodDollar claim day resets). At the end of the week the top CLAIM_WEEK_PLACES (default 10) win
 //     ₦CLAIM_WEEK_PRIZE_NGN (default 1,000) of airtime. A tie goes to whoever reached their count first.
@@ -38,7 +38,7 @@ export function claimWeekConfig() {
   return {
     startAt: time(process.env.CLAIM_WEEK_START_AT, DEFAULT_START),
     endAt: time(process.env.CLAIM_WEEK_END_AT, DEFAULT_END),
-    dailyGd: num(process.env.CLAIM_WEEK_DAILY_GD, 1000),
+    dailyGd: num(process.env.CLAIM_WEEK_DAILY_GD, 200),
     prizeNgn: num(process.env.CLAIM_WEEK_PRIZE_NGN, 1000),
     places: Math.max(1, Math.floor(num(process.env.CLAIM_WEEK_PLACES, 10))),
   }
