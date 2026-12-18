@@ -78,13 +78,14 @@ async function boughtAt(user, at) {
 }
 const ngnWei = async (ngn) => ((await price.gdForNgn(ngn)) * 103n) / 100n
 
-test('Claim Week: a fixed ₦20,000 pool a week, split ₦10,000 / ₦5,000 / ₦5,000', () => {
+test('Claim Week: a fixed ₦20,000 pool a week, split ₦8,000 top claimers / ₦4,000 shoppers / ₦4,000 streak / ₦4,000 study', () => {
   const cfg = claimWeek.claimWeekConfig()
   assert.equal(cfg.poolNgn, 20000)
-  assert.deepEqual(cfg.topPrizesNgn, [4000, 2500, 1500, 1000, 1000])
-  assert.equal(cfg.spendersNgn, 5000)
-  assert.equal(cfg.streakNgn, 5000)
-  assert.equal(cfg.topPrizesNgn.reduce((a, b) => a + b, 0) + cfg.spendersNgn + cfg.streakNgn, 20000)
+  assert.deepEqual(cfg.topPrizesNgn, [3000, 2000, 1200, 1000, 800])
+  assert.equal(cfg.spendersNgn, 4000)
+  assert.equal(cfg.streakNgn, 4000)
+  assert.equal(cfg.studyNgn, 4000)
+  assert.equal(cfg.topPrizesNgn.reduce((a, b) => a + b, 0) + cfg.spendersNgn + cfg.streakNgn + cfg.studyNgn, 20000)
 })
 
 test('Claim Week board: most days first, ties to whoever got there first, one row per identity, own claims only, the week’s claims only', async () => {
@@ -119,24 +120,33 @@ test('Claim Week prizes: top 5 claimers, shoppers and streaks share a fixed pool
   for (let i = 0; i < 5; i++) await boughtAt(shopper, t(i))         // 5 purchases, no claims
   for (let d = 1; d < 6; d++) await claimAt(streaker, t(d, 3))      // 5 days in a row, done a day before `second`: #2 and a streak
   await boughtAt(idle, t(0))
+  // Study: first and streaker finish 3 papers and save 3 real notes; second saves only short notes.
+  for (const u of [first, streaker, second]) {
+    for (let i = 0; i < 3; i++) {
+      const runId = Number((await run("INSERT INTO ai_runs (user_id, tool, input, output, cost_gd, demo, created_at) VALUES (?, 'exam', 'JAMB: Biology', '{}', 50, 0, ?)", [u.id, t(i)])).lastInsertRowid)
+      await run('INSERT INTO exam_results (run_id, user_id, title, score, total, topics, submitted_at) VALUES (?, ?, ?, 4, 5, ?, ?)', [runId, u.id, 'Quick practice', '{}', t(i, 5)])
+      const body = u === second ? 'too short' : 'Photosynthesis: plants turn light, water and carbon dioxide into glucose and oxygen.'
+      await run('INSERT INTO notes (id, user_id, title, body, source, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?)', [`n_${Math.random().toString(16).slice(2, 18)}`, u.id, 'Notes', body, t(i, 6), t(i, 6)])
+    }
+  }
 
   const list = await claimWeek.players(week)
   const won = (u) => claimWeek.prizesFor(list, u.rootAddress)
-  assert.deepEqual(won(first), { top: { rank: 1, ngn: 4000 }, spenderNgn: 0, streakNgn: 2500, totalNgn: 6500 })
-  assert.deepEqual(won(second), { top: { rank: 3, ngn: 1500 }, spenderNgn: 0, streakNgn: 0, totalNgn: 1500 })
-  assert.deepEqual(won(streaker), { top: { rank: 2, ngn: 2500 }, spenderNgn: 0, streakNgn: 2500, totalNgn: 5000 })
-  assert.deepEqual(won(shopper), { top: null, spenderNgn: 5000, streakNgn: 0, totalNgn: 5000 })
-  assert.deepEqual(won(idle), { top: null, spenderNgn: 0, streakNgn: 0, totalNgn: 0 })
+  assert.deepEqual(won(first), { top: { rank: 1, ngn: 3000 }, spenderNgn: 0, streakNgn: 2000, studyNgn: 2000, totalNgn: 7000 })
+  assert.deepEqual(won(second), { top: { rank: 3, ngn: 1200 }, spenderNgn: 0, streakNgn: 0, studyNgn: 0, totalNgn: 1200 })
+  assert.deepEqual(won(streaker), { top: { rank: 2, ngn: 2000 }, spenderNgn: 0, streakNgn: 2000, studyNgn: 2000, totalNgn: 6000 })
+  assert.deepEqual(won(shopper), { top: null, spenderNgn: 4000, streakNgn: 0, studyNgn: 0, totalNgn: 4000 })
+  assert.deepEqual(won(idle), { top: null, spenderNgn: 0, streakNgn: 0, studyNgn: 0, totalNgn: 0 })
 
   const r = await claimWeek.grantLastWeekPrizes(first, after)
-  assert.equal(r.totalNgn, 6500)
+  assert.equal(r.totalNgn, 7000)
   assert.equal(r.added, true)
-  const expected = (await ngnWei(4000)) + (await ngnWei(2500))
+  const expected = (await ngnWei(3000)) + (await ngnWei(2000)) + (await ngnWei(2000))
   assert.equal(await airtime(first), expected)
   await claimWeek.grantLastWeekPrizes(first, after)
   assert.equal(await airtime(first), expected, 'only once')
   await claimWeek.grantLastWeekPrizes(shopper, after)
-  assert.equal(await airtime(shopper), await ngnWei(5000))
+  assert.equal(await airtime(shopper), await ngnWei(4000))
   await claimWeek.grantLastWeekPrizes(idle, after)
   assert.equal(await airtime(idle), 0n)
   assert.equal(await claimWeek.grantLastWeekPrizes(await person(), after), null, 'didn’t take part')
@@ -148,7 +158,9 @@ test('Claim Week prizes: top 5 claimers, shoppers and streaks share a fixed pool
   assert.equal(s.poolNgn, 20000)
   assert.equal(s.me.days, 7)
   assert.equal(s.me.rank, 1)
-  assert.equal(s.winning.totalNgn, 6500)
+  assert.equal(s.winning.totalNgn, 7000)
+  assert.equal(s.me.papers, 3)
+  assert.equal(s.me.notes, 3)
 })
 
 test('airtime credit pays for airtime and data, never Jara AI or electricity, and refunds go back to it', async () => {

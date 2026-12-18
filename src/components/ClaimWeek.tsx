@@ -1,13 +1,24 @@
 'use client'
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useRouter } from 'next/navigation'
+import { clientRequest } from '@/lib/client-request'
+import { EXAM_OPTIONS } from '@/lib/exam-paper'
 import { readApiResponse } from '@/lib/api-response'
 import type { ClaimWeekState } from '@/lib/claim-week'
 import { Icon } from './Icon'
 
-// Claim Week, Jara's weekly bounty (lib/claim-week.ts): one fixed airtime prize pool a week and three
-// ways to win: top claimers, shoppers and daily streaks. The card shows the pool, today's Claim button,
-// where the person stands in each prize, the top claimers, and the free airtime in their Airtime jar.
+// Claim Week, Jara's weekly bounty (lib/claim-week.ts): one fixed prize pool of airtime or data a week and
+// four ways to win: top claimers, shoppers, daily streaks and study. Like a game, the card shows what to
+// do today (claim, a 5-question practice, save it to your notes), each a single tap, then where the
+// person stands in each prize, the top claimers, and the free airtime and data in their Airtime jar.
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  return readApiResponse<T>(await fetch(path, body === undefined
+    ? { cache: 'no-store' }
+    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+}
+type ExamHome = { balanceGd: number; creditGd: number; sizes: { quick: { priceGd: number } }; movable: { kind: string; label: string; balanceGd: number }[] }
 
 const when = (ms: number) => new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', hour12: true }).format(ms)
 const naira = (n: number) => `₦${n.toLocaleString('en-US')}`
@@ -24,11 +35,51 @@ export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBu
   /** Open the airtime sheet for this many naira. */
   onBuy?: (amountNgn: number) => void
 }) {
+  const router = useRouter()
   const [w, setW] = useState<ClaimWeekState | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [exam, setExam] = useState<string>('JAMB')
+  const [subject, setSubject] = useState('')
   const load = useCallback(() => {
-    fetch('/api/claim-week', { cache: 'no-store' }).then((r) => readApiResponse<ClaimWeekState>(r)).then(setW).catch(() => setW(null))
+    call<ClaimWeekState>('/api/claim-week').then(setW).catch(() => setW(null))
   }, [])
   useEffect(() => { load() }, [load, refreshKey])
+
+  // One tap: top up the AI jar from another jar if it's short, write a 5-question paper on their subject, open it.
+  const practise = async (topic: string) => {
+    setError('')
+    try {
+      const home = await call<ExamHome>('/api/exams')
+      const price = home.sizes.quick.priceGd
+      const short = Math.ceil(Math.max(0, price - home.balanceGd - home.creditGd))
+      if (short > 0) {
+        const from = home.movable.find((j) => j.balanceGd >= short)
+        if (!from) { setError(`Your AI jar needs G$ ${price} for a practice. Claim today’s G$ first: half of it goes to your AI jar.`); return }
+        setBusy(`Adding G$ ${short} to your AI jar…`)
+        await call('/api/jars', { action: 'move', from: from.kind, kind: 'ai', amountGd: String(short), requestId: crypto.randomUUID() })
+      }
+      setBusy('Writing your 5 questions…')
+      // Same request identity as the exam page (ExamPrep), so a retry there never pays twice.
+      const payment = clientRequest('exam', topic)
+      const paper = await call<{ id: number }>('/api/exams', { topic, requestId: payment.id, size: 'quick' })
+      payment.finish()
+      router.push(`/app/exam?run=${paper.id}`)
+    } catch (err) {
+      setBusy('')
+      setError(err instanceof Error ? err.message : 'Couldn’t start your practice. Try again.')
+    }
+  }
+  const saveLast = async (examId: number) => {
+    setError('')
+    setBusy('Saving to your notes…')
+    try {
+      await call('/api/notes', { examId })
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t save it. Try again.')
+    } finally { setBusy('') }
+  }
 
   if (!w || w.phase === 'soon') return null
   const credit = w.airtimeCreditNgn
@@ -36,86 +87,132 @@ export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBu
   const live = w.phase === 'live'
   const places = w.topPrizesNgn.length
   const last = w.lastWeek
+  const done = Number(w.today.claimed) + Number(w.today.practised) + Number(w.today.saved)
 
+  // Kept small on the dashboard: the next mission is open, the rest are one line each, the four prizes are
+  // small tiles, and the board and rules sit behind one tap.
+  const next = !w.today.claimed ? 1 : !w.today.practised ? 2 : !w.today.saved ? 3 : 0
   return (
     <section className="app-card overflow-hidden" aria-label="Claim Week">
-      <div className="bg-forest px-5 py-4 text-cream sm:px-6">
-        <p className="text-[11px] font-bold tracking-[0.14em] text-crest uppercase">Claim Week · {live ? `ends ${when(w.weekEnd)}` : 'ended'}</p>
-        <h2 className="mt-1 text-xl font-bold tracking-tight">{naira(w.poolNgn)} airtime up for grabs 🎁</h2>
-        <p className="mt-1 text-sm leading-relaxed text-cream/80">Three ways to win every week, and you can win more than one. Prizes land in your Airtime jar.</p>
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 bg-forest px-5 py-4 text-cream sm:px-6">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold tracking-[0.14em] text-crest uppercase">Claim Week · {live ? `ends ${when(w.weekEnd)}` : 'ended'}</p>
+          <h2 className="mt-1 text-lg font-bold tracking-tight sm:text-xl">Win from {naira(w.poolNgn)} of airtime and data 🎁</h2>
+        </div>
+        {live && <p className="text-xs font-bold text-cream/80">{done === 3 ? 'All 3 missions done 🎉' : `Today: ${done} of 3 missions`}</p>}
       </div>
 
       <div className="grid gap-4 p-5 sm:p-6">
         {last && last.totalNgn > 0 && (
           <p className="rounded-2xl bg-crest/30 p-3 text-sm font-semibold">
-            🎉 Last week you won {naira(last.totalNgn)} airtime{last.top ? ` (#${last.top.rank} claimer)` : ''}. {last.added ? 'It’s in your Airtime jar!' : 'It’s saved for you and will be added soon.'}
+            🎉 Last week you won {naira(last.totalNgn)} of airtime or data{last.top ? ` (#${last.top.rank} claimer)` : ''}. {last.added ? 'It’s in your Airtime jar.' : 'It’s saved for you and will be added soon.'}
           </p>
         )}
 
         {live && (
-          w.claimedToday ? (
-            <p className="flex items-center gap-2 text-sm font-semibold text-forest"><Icon name="check" className="h-4 w-4" /> Today counts. Come back tomorrow and claim again.</p>
-          ) : claimerActive ? (
-            claim
-          ) : (
-            <p className="text-sm"><b>Turn on G$ to join Claim Week.</b> <button onClick={onTurnOn} className="font-bold text-forest underline">Turn on G$ →</button></p>
-          )
+          <ol className="grid gap-2.5">
+            <Mission n={1} done={w.today.claimed} open={next === 1} title="Claim your free G$" hint="Half goes to your AI jar, so practice is paid for.">
+              {claimerActive ? claim : <button onClick={onTurnOn} className="text-sm font-bold text-forest underline">Turn on G$ to start →</button>}
+            </Mission>
+            <Mission n={2} done={w.today.practised} open={next === 2} title="Practise 5 exam questions" hint="About 3 minutes, every answer explained.">
+              {w.lastTopic ? (
+                <button onClick={() => void practise(w.lastTopic!)} disabled={Boolean(busy)} className="app-button min-h-11 max-w-full bg-forest text-sm text-cream hover:bg-forest-soft disabled:opacity-60"><span className="truncate">Start: {w.lastTopic.slice(0, 40)}</span> <Icon name="arrow" className="h-4 w-4 shrink-0" /></button>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-[auto_1fr_auto]">
+                  <select value={exam} onChange={(e) => setExam(e.target.value)} aria-label="Exam" className="rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm font-medium">
+                    {EXAM_OPTIONS.map((o) => <option key={o}>{o}</option>)}
+                  </select>
+                  <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={120} placeholder="Subject, e.g. Biology" aria-label="Subject" className="rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm font-medium" />
+                  <button onClick={() => void practise(`${exam}: ${subject.trim()}`)} disabled={subject.trim().length < 3 || Boolean(busy)} className="app-button min-h-11 justify-center bg-forest text-sm text-cream hover:bg-forest-soft disabled:opacity-60">Start</button>
+                </div>
+              )}
+            </Mission>
+            <Mission n={3} done={w.today.saved} open={next === 3} title="Save it to your notes" hint="One tap keeps it in your Study library to revise later.">
+              {w.unsavedPaper
+                ? <button onClick={() => void saveLast(w.unsavedPaper!)} disabled={Boolean(busy)} className="app-button-secondary text-sm disabled:opacity-60">Save my last practice to notes</button>
+                : <p className="text-xs text-ink/50">Finish a practice first, then tap “Save to my notes” on your results.</p>}
+            </Mission>
+            {busy && <p role="status" className="text-sm font-semibold text-forest">{busy}</p>}
+            {error && <p role="alert" className="text-sm font-semibold text-mandarin">{error}</p>}
+          </ol>
         )}
 
-        <ul className="grid gap-2">
-          <Way icon="🏆" title={`Top ${places} claimers`} prize={w.topPrizesNgn.map(naira).join(' · ')}
-            rule="Claim your own G$ on the most days this week."
-            you={w.me.rank ? `You: ${w.me.days} day${w.me.days === 1 ? '' : 's'}, #${w.me.rank} of ${w.players}` : 'You: not on the board yet'}
-            hit={Boolean(w.winning.top)} />
-          <Way icon="🛍️" title="Shoppers" prize={`${naira(w.spendersNgn)} shared`}
-            rule={`Buy anything in Jara ${w.spendsNeeded} times this week: airtime, data, light or exam practice.`}
-            you={`You: ${Math.min(w.me.spends, w.spendsNeeded)} of ${w.spendsNeeded}${w.spenders ? ` · ${w.spenders} qualified so far` : ''}`}
-            hit={w.winning.spenderNgn > 0} />
-          <Way icon="🔥" title={`${w.streakNeeded}-day streak`} prize={`${naira(w.streakNgn)} shared`}
-            rule={`Claim your own G$ ${w.streakNeeded} days in a row this week.`}
-            you={`You: ${Math.min(w.me.streak, w.streakNeeded)} of ${w.streakNeeded} in a row${w.streakers ? ` · ${w.streakers} qualified so far` : ''}`}
-            hit={w.winning.streakNgn > 0} />
-        </ul>
-        {live && w.winning.totalNgn > 0 && <p className="text-sm font-bold text-forest">If the week ended now, you’d win {naira(w.winning.totalNgn)} airtime.</p>}
-
-        <div className="rounded-2xl border border-forest/15">
-          <p className="border-b border-forest/10 px-4 py-2.5 text-xs font-bold tracking-wider text-ink/45 uppercase">Top claimers · this week</p>
-          {w.top.length === 0 ? (
-            <p className="px-4 py-4 text-sm text-ink/55">No claims yet this week. Be the first on the board!</p>
-          ) : (
-            <ol>
-              {w.top.map((r) => <Row key={r.rank} rank={r.rank} name={r.me ? `${r.name} (you)` : r.name} days={r.days} me={r.me} />)}
-              {w.me.rank && w.me.rank > w.top.length && <><li className="px-4 py-1 text-center text-xs text-ink/35">…</li><Row rank={w.me.rank} name="You" days={w.me.days} me /></>}
-            </ol>
-          )}
+        <div>
+          <p className="mb-2 text-xs font-bold tracking-wider text-ink/45 uppercase">4 ways to win · win more than one</p>
+          <ul className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            <Way icon="🏆" title={`Top ${places} claimers`} prize={`Up to ${naira(w.topPrizesNgn[0] ?? 0)}`}
+              rule="Claim on the most days."
+              you={w.me.rank ? `#${w.me.rank} · ${w.me.days} day${w.me.days === 1 ? '' : 's'}` : 'Not on the board yet'}
+              hit={Boolean(w.winning.top)} />
+            <Way icon="🛍️" title="Shoppers" prize={`${naira(w.spendersNgn)} shared`}
+              rule={`Buy ${w.spendsNeeded} times: airtime, data, light or practice.`}
+              you={`${Math.min(w.me.spends, w.spendsNeeded)} of ${w.spendsNeeded} buys`}
+              hit={w.winning.spenderNgn > 0} />
+            <Way icon="🔥" title={`${w.streakNeeded}-day streak`} prize={`${naira(w.streakNgn)} shared`}
+              rule={`Claim ${w.streakNeeded} days in a row.`}
+              you={`${Math.min(w.me.streak, w.streakNeeded)} of ${w.streakNeeded} days`}
+              hit={w.winning.streakNgn > 0} />
+            <Way icon="🎓" title="Study" prize={`${naira(w.studyNgn)} shared`}
+              rule={`Finish ${w.papersNeeded} practices, save ${w.notesNeeded} notes.`}
+              you={`${Math.min(w.me.papers, w.papersNeeded)}/${w.papersNeeded} practices · ${Math.min(w.me.notes, w.notesNeeded)}/${w.notesNeeded} notes`}
+              hit={w.winning.studyNgn > 0} />
+          </ul>
+          {live && w.winning.totalNgn > 0 && <p className="mt-2 text-sm font-bold text-forest">If the week ended now, you’d win {naira(w.winning.totalNgn)} of airtime or data.</p>}
         </div>
 
         {credit >= 50 && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold tracking-wider text-ink/45 uppercase">In your Airtime jar</p>
-              <p className="text-2xl font-bold tracking-tight">{naira(credit)} <span className="text-sm font-semibold text-ink/50">free airtime</span></p>
-            </div>
-            {onBuy && <button onClick={() => onBuy(Math.floor(credit / 50) * 50)} className="app-button bg-crest text-ink hover:bg-crest-soft"><Icon name="arrow" className="h-4 w-4 -rotate-45" /> Buy airtime</button>}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#f4f5ef] px-4 py-3">
+            <p className="text-sm"><span className="font-bold">{naira(credit)}</span> <span className="text-ink/60">free airtime or data in your Airtime jar</span></p>
+            {onBuy && <button onClick={() => onBuy(Math.floor(credit / 50) * 50)} className="app-button min-h-9 bg-crest text-sm text-ink hover:bg-crest-soft">Buy airtime or data</button>}
           </div>
         )}
-        {credit > 0 && credit < 50 && <p className="text-xs text-ink/55">{naira(credit)} free airtime saved. Airtime starts from ₦50, so it adds up with your next prize.</p>}
+        {credit > 0 && credit < 50 && <p className="text-xs text-ink/55">{naira(credit)} free airtime saved. Airtime and data start from ₦50, so it adds up with your next prize.</p>}
 
-        <p className="text-[11px] leading-relaxed text-ink/45">GoodDollar-verified only, one entry per GoodDollar account. Only claims you make yourself count. Weeks run Monday 1 PM to Monday 1 PM (Nigeria time); a tie goes to whoever got there first; shared prizes are split equally. Prizes are free airtime for airtime and data in Jara and can’t be withdrawn.</p>
+        <details className="group rounded-2xl border border-forest/15">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-bold text-forest">
+            <span>Leaderboard, prizes and rules</span>
+            <span aria-hidden="true" className="transition group-open:rotate-180">⌄</span>
+          </summary>
+          <div className="border-t border-forest/10">
+            {w.top.length === 0 ? (
+              <p className="px-4 py-4 text-sm text-ink/55">No claims yet this week. Be the first on the board!</p>
+            ) : (
+              <ol>
+                {w.top.map((r) => <Row key={r.rank} rank={r.rank} name={r.me ? `${r.name} (you)` : r.name} days={r.days} me={r.me} />)}
+                {w.me.rank && w.me.rank > w.top.length && <><li className="px-4 py-1 text-center text-xs text-ink/35">…</li><Row rank={w.me.rank} name="You" days={w.me.days} me /></>}
+              </ol>
+            )}
+            <div className="grid gap-1.5 border-t border-forest/10 px-4 py-3 text-xs leading-relaxed text-ink/60">
+              <p><b>Top {places} claimers:</b> {w.topPrizesNgn.map(naira).join(' · ')}.</p>
+              <p><b>Shoppers, streak and study:</b> each prize is shared equally by everyone who qualifies{w.spenders || w.streakers || w.students ? ` (so far: ${w.spenders} shoppers, ${w.streakers} on a streak, ${w.students} studying)` : ''}. The quick 5-question practice counts.</p>
+              <p className="text-ink/45">GoodDollar-verified only, one entry per GoodDollar account. Only claims you make yourself count. Weeks run Monday 1 PM to Monday 1 PM (Nigeria time); a tie goes to whoever got there first. Prizes are free credit for airtime or data in Jara and can’t be withdrawn.</p>
+            </div>
+          </div>
+        </details>
       </div>
     </section>
   )
 }
 
+function Mission({ n, done, open, title, hint, children }: { n: number; done: boolean; open: boolean; title: string; hint: string; children: ReactNode }) {
+  return (
+    <li className={`flex gap-3 rounded-2xl ${open ? 'border border-forest/15 p-3.5' : 'px-3.5 py-1'}`}>
+      <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-bold ${done ? 'bg-forest text-cream' : open ? 'bg-crest text-ink' : 'bg-ink/5 text-ink/45'}`}>{done ? '✓' : n}</span>
+      <div className="min-w-0 flex-1">
+        <p className={`text-sm font-bold ${done ? 'text-forest' : open ? '' : 'text-ink/55'}`}>{title}{done ? ' · done' : ''}</p>
+        {open && <><p className="mt-0.5 text-xs text-ink/55">{hint}</p><div className="mt-2.5">{children}</div></>}
+      </div>
+    </li>
+  )
+}
+
 function Way({ icon, title, prize, rule, you, hit }: { icon: string; title: string; prize: string; rule: string; you: string; hit: boolean }) {
   return (
-    <li className={`rounded-2xl p-3.5 ${hit ? 'bg-crest/25 ring-1 ring-crest' : 'bg-[#f4f5ef]'}`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <p className="font-bold"><span aria-hidden="true">{icon}</span> {title}</p>
-        <p className="text-xs font-bold text-forest">{prize}</p>
-      </div>
-      <p className="mt-0.5 text-xs text-ink/60">{rule}</p>
-      <p className="mt-1 text-xs font-semibold">{hit ? '✓ ' : ''}{you}</p>
+    <li className={`flex min-w-0 flex-col rounded-2xl p-3 ${hit ? 'bg-crest/25 ring-1 ring-crest' : 'bg-[#f4f5ef]'}`}>
+      <p className="text-sm font-bold"><span aria-hidden="true">{icon}</span> {title}</p>
+      <p className="text-xs font-bold text-forest">{prize}</p>
+      <p className="mt-1 text-[11px] leading-snug text-ink/55">{rule}</p>
+      <p className="mt-auto pt-1.5 text-xs font-semibold">{hit ? '✓ ' : ''}{you}</p>
     </li>
   )
 }
