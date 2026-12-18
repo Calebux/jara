@@ -431,6 +431,8 @@ async function connect(): Promise<Client> {
     'ALTER TABLE partner_orders ADD COLUMN account_id TEXT',
     // The language the student wants Jara's helpers to use: 'en' (default) or 'pcm' (Nigerian Pidgin).
     'ALTER TABLE users ADD COLUMN language TEXT',
+    // When the person last opened Jara (web or Telegram): automatic claims pause after a week away.
+    'ALTER TABLE users ADD COLUMN last_seen_at INTEGER',
   ]) {
     try {
       await client.execute(sql)
@@ -438,6 +440,8 @@ async function connect(): Promise<Client> {
       /* column already exists */
     }
   }
+  // Accounts from before last_seen_at was kept start from now, so nobody's claims pause on the day this ships.
+  await client.execute({ sql: 'UPDATE users SET last_seen_at = ? WHERE last_seen_at IS NULL', args: [Date.now()] })
   await leaveDemoMode(client)
   await referralStartingLine(client)
   await renewRecurringConsent(client)

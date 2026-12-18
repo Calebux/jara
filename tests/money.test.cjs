@@ -345,6 +345,43 @@ test('daily claim retries, including a stale user object and force, cannot mint 
   assert.equal((await run("SELECT COUNT(*) AS n FROM activity WHERE user_id = ? AND type = 'claim'", [user.id])).rows[0].n, 1)
 })
 
+test('scheduled claims pause after a week away from Jara; opening Jara turns them back on; claiming yourself still works', async () => {
+  const { runDaily, runDailyForAll } = require('../src/lib/daily.ts')
+  const DAY = 86_400_000
+  const away = await fixture({}, 0)
+  await run('UPDATE users SET last_seen_at = ? WHERE id = ?', [Date.now() - 8 * DAY, away.id])
+  const recent = await fixture({}, 0)
+  await run('UPDATE users SET last_seen_at = ? WHERE id = ?', [Date.now() - 6 * DAY, recent.id])
+
+  const skipped = await runDaily(await users.getUserById(away.id), { scheduled: true })
+  assert.equal(skipped.claimStatus, 'away')
+  assert.equal(skipped.claimed, 0n)
+  assert.match(skipped.claimMessage, /paused your automatic claims/)
+  const swept = await runDailyForAll(async () => {})
+  assert.equal(swept.find((r) => r.userId === away.id).claimStatus, 'away')
+  assert.equal(swept.find((r) => r.userId === recent.id).claimStatus, 'claimed', 'six days away still claims')
+  assert.equal(await chain.gdBalance(away.agentAddress), 0n, 'no claim was sent for the person who is away')
+
+  // Back in Jara: the next scheduled run claims again.
+  await users.markSeen(away.id)
+  assert.equal(users.awayFromJara(await users.getUserById(away.id)), false)
+  const back = await runDaily(await users.getUserById(away.id), { scheduled: true })
+  assert.equal(back.claimStatus, 'claimed')
+
+  // Tapping Claim (not scheduled) always works, even after a week away.
+  const tapper = await fixture({}, 0)
+  await run('UPDATE users SET last_seen_at = ? WHERE id = ?', [Date.now() - 30 * DAY, tapper.id])
+  assert.equal((await runDaily(await users.getUserById(tapper.id))).claimStatus, 'claimed')
+
+  // markSeen writes at most once every 10 minutes; new accounts count as seen when they join.
+  const fresh = await users.createUser()
+  assert.ok(fresh.lastSeenAt && Date.now() - fresh.lastSeenAt < 60_000)
+  await users.markSeen(fresh.id, fresh.lastSeenAt + 60_000)
+  assert.equal((await users.getUserById(fresh.id)).lastSeenAt, fresh.lastSeenAt)
+  await users.markSeen(fresh.id, fresh.lastSeenAt + 11 * 60_000)
+  assert.equal((await users.getUserById(fresh.id)).lastSeenAt, fresh.lastSeenAt + 11 * 60_000)
+})
+
 test('reward payout with a lost receipt is recovered without paying twice', async () => {
   const user = await fixture()
   const { collectRewards } = require('../src/lib/rewards.ts')

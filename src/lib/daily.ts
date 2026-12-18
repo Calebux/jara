@@ -7,7 +7,7 @@ import { authorizedUser, WalletLinkError } from './wallet-authorization'
 import { forwardToOwner, spendMode } from './spend'
 import { serverConfig } from './env'
 import { snapshot, syncJars, withUserLock } from './jars'
-import { listConnectedUsers, logActivity, type User } from './users'
+import { awayDays, awayFromJara, listConnectedUsers, logActivity, type User } from './users'
 import { agentKey } from './wallets'
 import { claimViaContract, rewardDestination } from './claimers'
 import { selfClaimHoldUntil } from './self-claim'
@@ -20,7 +20,7 @@ export function lagosDay(offsetDays = 0): string {
 const gd = (wei: bigint) => `G$ ${Number(formatEther(wei)).toLocaleString('en-US', { maximumFractionDigits: 0 })}`
 
 export interface DailyResult {
-  claimStatus: 'claimed' | 'already_claimed' | 'not_available' | 'gas_low' | 'self_claim_window'
+  claimStatus: 'claimed' | 'already_claimed' | 'not_available' | 'gas_low' | 'self_claim_window' | 'away'
   claimMessage: string
   claimed: bigint
   reward: bigint
@@ -80,8 +80,14 @@ export async function runDaily(user: User, opts: { force?: boolean; scheduled?: 
     // for the period, and only a claim from their own wallet counts (the daily airtime, bounties and
     // GoodDollar's active-user metrics). Only onboarding's first claim passes `force`.
     const holdUntil = !opts.force && live && period && !recorded ? selfClaimHoldUntil(user, period) : null
+    // Scheduled claims skip people who haven't opened Jara for a week: each claim costs the treasury CELO.
+    // They can still claim themselves, and opening Jara turns the automatic claims back on.
+    const away = Boolean(opts.scheduled && !opts.force && !recorded && awayFromJara(user))
     await withUserLock(user.id, async () => {
-      if (holdUntil && Date.now() < holdUntil) {
+      if (away) {
+        claimStatus = 'away'
+        claimMessage = `You haven’t opened Jara for ${awayDays()} days, so I’ve paused your automatic claims. Open Jara and tap Claim to collect your G$; automatic claims start again when you’re back.`
+      } else if (holdUntil && Date.now() < holdUntil) {
         claimStatus = 'self_claim_window'
         const after = new Date(holdUntil).toLocaleTimeString('en-GB', { timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit' })
         claimMessage = opts.scheduled
