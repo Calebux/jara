@@ -6,7 +6,7 @@ import { confirmSelfClaim, prepareSelfClaim, SelfClaimError, selfClaimState } fr
 import { getUserById } from '@/lib/users'
 import { apiFailure } from '@/lib/api-error'
 import { collectRewards } from '@/lib/rewards'
-import { DAILY_NGN, grantDailyIfClaimed } from '@/lib/airtime-campaign'
+import { grantClaimDay } from '@/lib/claim-week'
 import { userState } from '../../_shared'
 
 export const dynamic = 'force-dynamic'
@@ -39,9 +39,9 @@ export async function POST(req: NextRequest) {
       // the daily run collects it instead.
       const found = await collectRewards((await getUserById(user.id))!).catch((err) => { console.warn('[self-claim] bonus deferred', user.id, err instanceof Error ? err.message : 'error'); return [] })
       const bonusGd = found.find((r) => r.title === 'First claim from your own wallet')?.amountGd ?? 0
-      // The airtime campaign's daily ₦50. If this fails, the campaign card adds it on its next check.
-      const airtime = await grantDailyIfClaimed((await getUserById(user.id))!).catch((err) => { console.warn('[self-claim] daily airtime deferred', user.id, err instanceof Error ? err.message : 'error'); return { added: false, gd: 0, spun: false } })
-      return NextResponse.json({ ...result, bonusGd, airtimeNgn: airtime.added ? DAILY_NGN : 0, airtimeSpinLost: Boolean(airtime.spun && !airtime.added), state: await userState((await getUserById(user.id))!) })
+      // Claim Week's airtime for today's claim. If this fails, the Claim Week card adds it on its next check.
+      const day = await grantClaimDay((await getUserById(user.id))!).catch((err) => { console.warn('[self-claim] claim week airtime deferred', user.id, err instanceof Error ? err.message : 'error'); return { added: false, gd: 0 } })
+      return NextResponse.json({ ...result, bonusGd, claimWeekGd: day.added ? day.gd : 0, state: await userState((await getUserById(user.id))!) })
     }
     return NextResponse.json({ error: 'Send { action: "prepare" } or { action: "confirm", hash }' }, { status: 400 })
   } catch (err) {

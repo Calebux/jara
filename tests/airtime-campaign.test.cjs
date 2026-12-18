@@ -9,7 +9,8 @@ const { parseEther } = require('viem')
 const directory = mkdtempSync(path.join(tmpdir(), 'jara-airtime-campaign-'))
 const HOUR = 3_600_000
 Object.assign(process.env, {
-  DATABASE_URL: `file:${directory}/test.db`, CHAIN_MODE: 'mock', TOPUP_PROVIDER: 'mock', GD_NGN_RATE: '0.2', AIRTIME_DAILY_WIN_PERCENT: '100',
+  DATABASE_URL: `file:${directory}/test.db`, CHAIN_MODE: 'mock', TOPUP_PROVIDER: 'mock', GD_NGN_RATE: '0.2',
+  CLAIM_WEEK_START_AT: String(Date.now() - 60 * 24 * HOUR), CLAIM_WEEK_END_AT: String(Date.now() + 30 * 24 * HOUR),
   AIRTIME_CAMPAIGN_START_AT: String(Date.now() - HOUR), AIRTIME_CAMPAIGN_END_AT: String(Date.now() + 30 * 24 * HOUR),
 })
 const { db, run, atomic } = require('../src/lib/db.ts')
@@ -18,15 +19,15 @@ const chain = require('../src/lib/chain.ts')
 const credit = require('../src/lib/credit.ts')
 const spend = require('../src/lib/spend.ts')
 const campaign = require('../src/lib/airtime-campaign.ts')
+const claimWeek = require('../src/lib/claim-week.ts')
 const selfClaim = require('../src/lib/self-claim.ts')
 const flowstate = require('../src/lib/flowstate.ts')
 
 const price = require('../src/lib/price.ts')
 // GD_NGN_RATE 0.2: ₦1 = G$ 5 (plus the bill spread), and the campaign's 3% price buffer on top.
-let WELCOME, DAILY
+let WELCOME
 const ready = (async () => {
   WELCOME = ((await price.gdForNgn(100)) * 103n) / 100n
-  DAILY = ((await price.gdForNgn(50)) * 103n) / 100n
 })()
 
 let period
@@ -70,73 +71,97 @@ test('the welcome airtime is given once per GoodDollar identity, as airtime-only
   await assert.rejects(campaign.grantWelcome(await person({ connected: false })), (err) => err instanceof campaign.CampaignError && err.status === 403)
 })
 
-// The welcome ₦100, given in an earlier claim period, so the daily ₦50 can start.
-async function welcomedYesterday(user) {
-  await campaign.grantWelcome(user)
-  await run('UPDATE activity SET created_at = ? WHERE user_id = ? AND operation_id LIKE ?', [period.startsAt - 24 * HOUR, user.id, 'campaign-welcome:%'])
-}
+const DAY = 24 * HOUR
+const G1000 = parseEther('1000')
 
-test('the daily ₦50 starts the claim period after the welcome ₦100', async () => {
+test('Claim Week: G$ 1,000 airtime credit for each day someone claims their own G$, once per identity per day', async () => {
   const a = await person()
-  await claimedFromWallet(a)
-  assert.equal((await campaign.grantDailyIfClaimed(a)).added, false, 'nothing before the welcome airtime')
-  await campaign.grantWelcome(a)
-  assert.equal((await campaign.grantDailyIfClaimed(a)).added, false, 'not on the same day as the welcome')
-  let s = await campaign.campaignState(a)
-  assert.equal(s.dailyDone, false)
-  assert.equal(s.dailyFromTomorrow, true)
-  assert.equal(await airtime(a), WELCOME)
-
-  period = { id: `ubi-next-${Math.random()}`, startsAt: Date.now() + 1, endsAt: Date.now() + 24 * HOUR }
-  await new Promise((r) => setTimeout(r, 5))
-  s = await campaign.campaignState(a)
-  assert.equal(s.dailyFromTomorrow, false)
-  await claimedFromWallet(a)
-  assert.equal((await campaign.grantDailyIfClaimed(a)).added, true, 'the next day it comes')
-  assert.equal(await airtime(a), WELCOME + DAILY)
-})
-
-test('the daily ₦50 needs the person’s own claim this period, and comes once per identity per period', async () => {
-  const a = await person()
-  await welcomedYesterday(a)
-  assert.equal((await campaign.grantDailyIfClaimed(a)).added, false, 'nothing before they claim')
+  assert.equal((await claimWeek.grantClaimDay(a)).added, false, 'nothing before they claim')
   const b = await person()
-  await welcomedYesterday(b)
   await claimedByJara(b)
-  assert.equal((await campaign.grantDailyIfClaimed(b)).added, false, 'a claim Jara made for them doesn’t count')
+  assert.equal((await claimWeek.grantClaimDay(b)).added, false, 'a claim Jara made for them doesn’t count')
 
   await claimedFromWallet(a)
-  assert.equal((await campaign.grantDailyIfClaimed(a)).added, true)
-  assert.equal((await campaign.grantDailyIfClaimed(a)).added, false)
-  assert.equal(await airtime(a), WELCOME + DAILY)
-  assert.equal((await campaign.campaignState(a)).dailyDone, true)
+  assert.deepEqual(await claimWeek.grantClaimDay(a), { added: true, gd: 1000 })
+  assert.equal((await claimWeek.grantClaimDay(a)).added, false)
+  assert.equal(await airtime(a), G1000)
+  assert.equal(await credit.creditWei(a.id), 0n, 'airtime-only credit')
+  assert.equal((await claimWeek.claimWeekState(a)).claimedToday, true)
 
   const twin = await person({ root: a.rootAddress })
   await claimedFromWallet(twin)
-  assert.equal((await campaign.grantDailyIfClaimed(twin)).added, false, 'one per identity per period')
+  assert.equal((await claimWeek.grantClaimDay(twin)).added, false, 'one per identity per day')
 
-  // Next period: another ₦50.
-  period = { id: `ubi-next-${Math.random()}`, startsAt: Date.now(), endsAt: Date.now() + 24 * HOUR }
-  assert.equal((await campaign.campaignState(a)).dailyDone, false)
+  // Next claim day: another G$ 1,000.
+  period = { id: `ubi-next-${Math.random()}`, startsAt: Date.now(), endsAt: Date.now() + DAY }
+  assert.equal((await claimWeek.claimWeekState(a)).claimedToday, false)
   await claimedFromWallet(a)
-  assert.equal((await campaign.grantDailyIfClaimed(a)).added, true)
-  assert.equal(await airtime(a), WELCOME + DAILY * 2n)
+  assert.equal((await claimWeek.grantClaimDay(a)).added, true)
+  assert.equal(await airtime(a), G1000 * 2n)
+
+  // Outside its dates, nothing.
+  const end = process.env.CLAIM_WEEK_END_AT
+  try {
+    process.env.CLAIM_WEEK_END_AT = String(Date.now() - 1000)
+    period = { id: `ubi-late-${Math.random()}`, startsAt: Date.now(), endsAt: Date.now() + DAY }
+    await claimedFromWallet(a)
+    assert.equal((await claimWeek.grantClaimDay(a)).added, false)
+  } finally { process.env.CLAIM_WEEK_END_AT = end }
 })
 
-test('the daily spin: a losing spin adds nothing, says so, and can’t be spun again that period', async () => {
-  const a = await person()
-  await welcomedYesterday(a)
-  await claimedFromWallet(a)
-  process.env.AIRTIME_DAILY_WIN_PERCENT = '0'
+// A claim from the person's own wallet (or Jara's, with byJara) at a given time.
+async function claimAt(user, at, byJara = false) {
+  const id = `ubi-at-${at}-${Math.random()}`
+  await run("INSERT INTO activity (user_id, type, status, amount_wei, title, operation_id, created_at) VALUES (?, 'claim', 'done', ?, ?, ?, ?)",
+    [user.id, String(parseEther('120')), byJara ? 'Claimed G$ 120 UBI' : 'Claimed G$ 120 UBI from your wallet', `claim:${user.id}:${id}`, at])
+}
+
+test('Claim Week leaderboard: most days first, ties to whoever got there first, one row per identity, the week’s claims only', async () => {
+  const week = claimWeek.weekOf(Date.now() - 14 * DAY)
+  const [x, y, z, j] = [await person(), await person(), await person(), await person()]
+  await users.updateUser(x.id, { name: 'Ada Obi Nwosu' })
+  await users.updateUser(y.id, { name: 'bisi' })
+  for (let d = 0; d < 3; d++) await claimAt(x, week.start + d * DAY + HOUR)
+  for (let d = 0; d < 3; d++) await claimAt(y, week.start + d * DAY + 2 * HOUR) // same count, later
+  await claimAt(z, week.start + HOUR)
+  const zTwin = await person({ root: z.rootAddress })
+  await claimAt(zTwin, week.start + DAY + HOUR) // same identity: counts with z
+  for (let d = 0; d < 5; d++) await claimAt(j, week.start + d * DAY, true) // Jara's claims don't count
+  await claimAt(x, week.end + HOUR) // next week
+  await claimAt(y, week.start - HOUR) // week before
+
+  const board = await claimWeek.leaderboard(week)
+  const ours = board.filter((r) => [x, y, z].some((u) => u.rootAddress.toLowerCase() === r.root.toLowerCase()))
+  assert.deepEqual(ours.map((r) => [r.name, r.days]), [['Ada O.', 3], ['bisi', 3], [claimWeek.boardName(null, ours[2].root), 2]])
+  assert.ok(ours[0].rank < ours[1].rank && ours[1].rank < ours[2].rank)
+  assert.equal(board.some((r) => r.root.toLowerCase() === j.rootAddress.toLowerCase()), false)
+  assert.match(claimWeek.boardName(null, '0x1234567890abcdef1234567890abcdef12345678'), /^0x1234…5678$/)
+})
+
+test('Claim Week prize: the top places get ₦1,000 airtime once, the first time they open Jara after the week', async () => {
+  const week = claimWeek.weekOf(Date.now() - 21 * DAY)
+  const after = week.end + HOUR
+  const [first, second, third] = [await person(), await person(), await person()]
+  for (let d = 0; d < 6; d++) await claimAt(first, week.start + d * DAY + 30_000)
+  for (let d = 0; d < 5; d++) await claimAt(second, week.start + d * DAY + 30_000)
+  await claimAt(third, week.start + 30_000)
+  const places = process.env.CLAIM_WEEK_PLACES
   try {
-    assert.deepEqual(await campaign.grantDailyIfClaimed(a), { added: false, gd: 0, spun: true })
-    const s = await campaign.campaignState(a)
-    assert.equal(s.dailyLost, true)
-    assert.equal(s.dailyDone, false)
-    process.env.AIRTIME_DAILY_WIN_PERCENT = '100'
-    assert.equal((await campaign.grantDailyIfClaimed(a)).added, false, 'the first spin stands')
-    assert.equal(await airtime(a), WELCOME)
-  } finally { process.env.AIRTIME_DAILY_WIN_PERCENT = '100' }
+    process.env.CLAIM_WEEK_PLACES = '2'
+    const prize = ((await price.gdForNgn(1000)) * 103n) / 100n
+    assert.deepEqual(await claimWeek.grantLastWeekPrize(first, after), { rank: 1, days: 6, won: true, added: true })
+    assert.equal(await airtime(first), prize)
+    assert.deepEqual(await claimWeek.grantLastWeekPrize(first, after), { rank: 1, days: 6, won: true, added: true })
+    assert.equal(await airtime(first), prize, 'only once')
+    assert.equal((await claimWeek.grantLastWeekPrize(second, after)).won, true)
+    assert.deepEqual(await claimWeek.grantLastWeekPrize(third, after), { rank: 3, days: 1, won: false, added: false })
+    assert.equal(await airtime(third), 0n)
+    assert.equal(await claimWeek.grantLastWeekPrize(await person(), after), null, 'didn’t take part')
+    // During the week itself there's no prize yet.
+    assert.equal(await claimWeek.grantLastWeekPrize(third, week.start + DAY), null)
+    const totals = await claimWeek.claimWeekTotals()
+    assert.ok(totals.prizes >= 2)
+  } finally { process.env.CLAIM_WEEK_PLACES = places }
 })
 
 test('airtime credit pays for airtime and data, never Jara AI or electricity, and refunds go back to it', async () => {

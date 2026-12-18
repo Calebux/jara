@@ -22,7 +22,8 @@ import { DailyChallenge } from './DailyChallenge'
 import { FlowVote } from './FlowVote'
 import { AirtimeCampaignCard, type CampaignStep } from './AirtimeCampaign'
 import { RevoteCard } from './RevoteCard'
-import { campaignLiveByDefault, DAILY_NGN, WELCOME_NGN } from '@/lib/airtime-campaign-dates'
+import { ClaimWeekCard } from './ClaimWeek'
+import { campaignLiveByDefault, WELCOME_NGN } from '@/lib/airtime-campaign-dates'
 import { fvReturn } from '@/lib/fv-return'
 import { RenewVerificationButton } from './RenewVerification'
 import type { ClaimHealth } from '@/lib/claim-health'
@@ -500,7 +501,7 @@ function Welcome({ onStart, refCode: refFromUrl }: { onStart: (s: State, provide
         <div className="mt-7 border-t border-ink/10 pt-5">
           <p className="text-xs font-bold tracking-wider text-ink/45 uppercase">Then we’ll help you</p>
           <ol className="mt-3 grid gap-3 text-sm text-ink/65">
-            {['Verify once on GoodDollar, if you haven’t', 'Turn on G$ and vote for Jara', campaignLiveByDefault() ? `Get ₦${WELCOME_NGN} free airtime, then spin daily to win ₦${DAILY_NGN}` : 'Choose your budgets and optional jobs'].map((step, i) => <li key={step} className="flex items-center gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#edf2e8] text-xs font-bold text-forest">{i + 1}</span>{step}</li>)}
+            {['Verify once on GoodDollar, if you haven’t', 'Turn on G$ and vote for Jara', campaignLiveByDefault() ? `Get ₦${WELCOME_NGN} free airtime, then claim daily for Claim Week airtime` : 'Choose your budgets and optional jobs'].map((step, i) => <li key={step} className="flex items-center gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#edf2e8] text-xs font-bold text-forest">{i + 1}</span>{step}</li>)}
           </ol>
           <p className="mt-5 text-xs leading-relaxed text-ink/50">Already started on Telegram? Open the setup link from the bot to continue with your account.</p>
         </div>
@@ -812,7 +813,7 @@ function Onboarding({ state, setState, flash, startWallet }: { state: State; set
       {SETUP_STEPS.slice(2).map((title, i) => <Step key={title} n={i + 3} title={title} done={false} active={false}>{null}</Step>)}
 
       <Step n={3} title="Vote for Jara, get free airtime" done={false} active={false}>
-        <p className="font-medium text-ink/60">Right after G$ is on: vote for Jara in the GoodBuilders council (free, Jara covers the fee), join the Jara community, then send your 🎁 free ₦{WELCOME_NGN} airtime and try a quick exam practice. After that, claim your G$ every day and spin for a chance to win ₦{DAILY_NGN} airtime.</p>
+        <p className="font-medium text-ink/60">Right after G$ is on: vote for Jara in the GoodBuilders council (free, Jara covers the fee), join the Jara community, then send your 🎁 free ₦{WELCOME_NGN} airtime and try a quick exam practice. After that, claim your G$ every day for Claim Week: airtime credit for each day, and ₦1,000 airtime for the week’s top 10.</p>
       </Step>
     </main>
   )
@@ -908,11 +909,9 @@ function SetupFlow({ state, setState, flash, onDone }: { state: State; setState:
                 guided
                 rootAddress={root}
                 savedPhone={state.snapshot.jars.find((j) => j.kind === 'airtime')?.details.phone ?? ''}
-                claimerActive={state.user.claimerActive}
                 refreshKey={`${state.activity[0]?.id ?? 0}:${state.snapshot.airtimeCreditGd ?? 0}`}
                 flash={flash}
                 onChanged={refresh}
-                onTurnOn={() => undefined}
                 onStep={setCampaign}
               />
             </Step>
@@ -1066,14 +1065,19 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
                 <AirtimeCampaignCard
                   rootAddress={state.user.rootAddress}
                   savedPhone={snap.jars.find((j) => j.kind === 'airtime')?.details.phone ?? snap.jars.find((j) => j.kind === 'data')?.details.phone ?? ''}
-                  claimerActive={state.user.claimerActive}
                   refreshKey={`${state.activity[0]?.id ?? 0}:${snap.airtimeCreditGd ?? 0}`}
                   flash={flash}
                   onChanged={async () => { try { setState(await api<State>('/api/session')) } catch { /* the next refresh catches up */ } }}
-                  onBuy={state.config.billsLive ? (amountNgn) => setPaying(amountNgn) : undefined}
-                  onTurnOn={onProfile}
                   onAskingVote={setCampaignAsksVote}
+                />
+              )}
+              {!mock && (
+                <ClaimWeekCard
+                  refreshKey={`${state.activity[0]?.id ?? 0}:${snap.airtimeCreditGd ?? 0}`}
+                  claimerActive={state.user.claimerActive}
                   claim={state.user.claimerActive ? <SelfClaimCard bare rootAddress={state.user.rootAddress} onClaimed={onSelfClaimed} /> : null}
+                  onTurnOn={onProfile}
+                  onBuy={state.config.billsLive ? (amountNgn) => setPaying(amountNgn) : undefined}
                 />
               )}
               <StreakBanner streak={state.campusStreak} />

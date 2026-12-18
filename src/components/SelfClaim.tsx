@@ -39,7 +39,7 @@ export function SelfClaimCard({ rootAddress, onClaimed, bare = false }: { rootAd
 
   const confirm = useCallback(async (tx: Hex) => {
     setBusy('Confirming your claim…')
-    type Confirmed = { amountGd: number; streak: number; bonusGd?: number; airtimeNgn?: number; airtimeSpinLost?: boolean }
+    type Confirmed = { amountGd: number; streak: number; bonusGd?: number; claimWeekGd?: number }
     // A claim that just went through can take a few seconds to show everywhere on the network, so a
     // first check can come back "not yet" or fail. Check again quietly before showing anything.
     let result: Confirmed & { pending?: boolean; message?: string } = { amountGd: 0, streak: 0, pending: true }
@@ -56,7 +56,7 @@ export function SelfClaimCard({ rootAddress, onClaimed, bare = false }: { rootAd
     if (result.pending) { setError(result.message ?? 'Still confirming. Check again in a minute.'); return }
     try { localStorage.removeItem(pendingKey) } catch { /* harmless */ }
     setHash(null)
-    onClaimed(`You claimed ${gd(result.amountGd)} from your own wallet.${result.airtimeNgn ? ` 🎉 You won ₦${result.airtimeNgn} airtime in today's spin!` : result.airtimeSpinLost ? ' No airtime win today. Claim tomorrow and spin again.' : ''}${result.bonusGd ? ` Your ${gd(result.bonusGd)} bonus is on its way too.` : ''}`)
+    onClaimed(`You claimed ${gd(result.amountGd)} from your own wallet.${result.claimWeekGd ? ` 🗓️ +1 day in Claim Week, and ${gd(result.claimWeekGd)} airtime credit is in your Airtime jar.` : ''}${result.bonusGd ? ` Your ${gd(result.bonusGd)} bonus is on its way too.` : ''}`)
     await refresh()
   }, [onClaimed, pendingKey, refresh])
 
