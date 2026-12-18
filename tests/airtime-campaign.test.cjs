@@ -78,15 +78,15 @@ async function boughtAt(user, at) {
 }
 const ngnWei = async (ngn) => ((await price.gdForNgn(ngn)) * 103n) / 100n
 
-test('Claim Week: weeks run Sunday 1 PM to Sunday 1 PM, Nigeria time, from 20 Dec 2026 for six weeks', () => {
-  for (const at of [Date.parse('2026-12-20T12:00:00Z'), Date.parse('2026-12-23T08:00:00Z'), Date.parse('2027-01-31T11:59:59Z'), Date.now()]) {
+test('Claim Week: weeks run Saturday 1 PM to Saturday 1 PM, Nigeria time, from 19 Dec 2026 for six weeks', () => {
+  for (const at of [Date.parse('2026-12-19T12:00:00Z'), Date.parse('2026-12-23T08:00:00Z'), Date.parse('2027-01-30T11:59:59Z'), Date.now()]) {
     const w = claimWeek.weekOf(at)
-    assert.equal(new Date(w.start).getUTCDay(), 0, 'starts on a Sunday')
+    assert.equal(new Date(w.start).getUTCDay(), 6, 'starts on a Saturday')
     assert.equal(new Date(w.start).getUTCHours(), 12, 'at 12:00 UTC, 1 PM in Nigeria')
     assert.equal(w.end - w.start, 7 * DAY)
     assert.ok(w.start <= at && at < w.end)
   }
-  assert.equal(claimWeek.weekOf(Date.parse('2026-12-20T11:59:59Z')).start, Date.parse('2026-12-13T12:00:00Z'))
+  assert.equal(claimWeek.weekOf(Date.parse('2026-12-19T11:59:59Z')).start, Date.parse('2026-12-12T12:00:00Z'))
 })
 
 test('Claim Week: a fixed ₦20,000 pool a week, split ₦8,000 top claimers / ₦4,000 shoppers / ₦4,000 streak / ₦4,000 study', () => {
