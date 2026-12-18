@@ -22,7 +22,7 @@ import { DailyChallenge } from './DailyChallenge'
 import { FlowVote } from './FlowVote'
 import { AirtimeCampaignCard, type CampaignStep } from './AirtimeCampaign'
 import { RevoteCard } from './RevoteCard'
-import { ClaimWeekCard } from './ClaimWeek'
+import { ClaimWeekCard, ClaimWeekLink } from './ClaimWeek'
 import { campaignLiveByDefault, WELCOME_NGN } from '@/lib/airtime-campaign-dates'
 import { fvReturn } from '@/lib/fv-return'
 import { RenewVerificationButton } from './RenewVerification'
@@ -1035,6 +1035,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
     rewards: { title: 'Small habits. Extra G$.', description: 'Keep showing up. Jara collects the rewards you qualify for.' },
     chat: { title: 'A little help from Jara.', description: 'Ask about your money, check your jars, or plan your next payment.' },
     guide: { title: 'Make yourself at home.', description: 'A few simple steps to get more from your GoodDollar.' },
+    week: { title: 'Claim Week.', description: 'Do 3 small missions a day and win airtime or data every week.' },
     vote: { title: 'Back Jara on Flowstate.', description: 'Use your GoodBuilders community votes to support Jara. It’s free: Jara covers the network fee.' },
   }
   const canVote = !mock && state.user.connected && Boolean(state.user.rootAddress)
@@ -1046,7 +1047,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
       <main id="dashboard-content" className="dashboard-main">
         <div className="dashboard-heading">
           <div>
-            <p className="mb-2 text-[11px] font-bold tracking-[0.16em] text-forest/60 uppercase">{tab === 'overview' ? 'Your everyday, a little easier' : tab === 'chat' ? 'Ask Jara' : tab === 'guide' ? 'Getting started' : tab === 'vote' ? 'Support Jara' : tab}</p>
+            <p className="mb-2 text-[11px] font-bold tracking-[0.16em] text-forest/60 uppercase">{tab === 'overview' ? 'Your everyday, a little easier' : tab === 'chat' ? 'Ask Jara' : tab === 'guide' ? 'Getting started' : tab === 'vote' ? 'Support Jara' : tab === 'week' ? 'Weekly prizes' : tab}</p>
             <h1 className="text-[28px] leading-tight font-bold tracking-[-0.045em] sm:text-[34px]">{headings[tab].title}</h1>
             <p className="mt-2 text-sm leading-relaxed text-ink/55">{headings[tab].description}</p>
           </div>
@@ -1071,15 +1072,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
                   onAskingVote={setCampaignAsksVote}
                 />
               )}
-              {!mock && (
-                <ClaimWeekCard
-                  refreshKey={`${state.activity[0]?.id ?? 0}:${snap.airtimeCreditGd ?? 0}`}
-                  claimerActive={state.user.claimerActive}
-                  claim={state.user.claimerActive ? <SelfClaimCard bare rootAddress={state.user.rootAddress} onClaimed={onSelfClaimed} /> : null}
-                  onTurnOn={onProfile}
-                  onBuy={state.config.billsLive ? (amountNgn) => setPaying(amountNgn) : undefined}
-                />
-              )}
+              {!mock && <ClaimWeekLink refreshKey={`${state.activity[0]?.id ?? 0}:${snap.airtimeCreditGd ?? 0}`} onOpen={() => navigate('week')} />}
               <StreakBanner streak={state.campusStreak} />
               <BalanceBar state={state} onProfile={onProfile} onPay={state.config.billsLive ? () => setPaying(true) : undefined} />
               <section className="app-card">
@@ -1124,6 +1117,18 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
         {tab === 'vote' && (canVote
           ? <div className="max-w-3xl"><FlowVote key={state.user.rootAddress!} rootAddress={state.user.rootAddress!} /></div>
           : <div className="app-card max-w-3xl p-6 text-sm text-ink/65">Connect your verified GoodDollar account to vote for Jara.</div>)}
+        {tab === 'week' && (mock
+          ? <div className="app-card max-w-3xl p-6 text-sm text-ink/65">Connect your verified GoodDollar account to join Claim Week.</div>
+          : <div className="max-w-3xl">
+              <ClaimWeekCard
+                page
+                refreshKey={`${state.activity[0]?.id ?? 0}:${snap.airtimeCreditGd ?? 0}`}
+                claimerActive={state.user.claimerActive}
+                claim={state.user.claimerActive ? <SelfClaimCard bare rootAddress={state.user.rootAddress} onClaimed={onSelfClaimed} /> : null}
+                onTurnOn={onProfile}
+                onBuy={state.config.billsLive ? (amountNgn) => setPaying(amountNgn) : undefined}
+              />
+            </div>)}
         <div hidden={tab !== 'guide'} className="max-w-3xl"><GettingStarted state={state} setState={setState} flash={flash} onPay={state.config.billsLive ? () => setPaying(true) : undefined} /></div>
 
       {mock && <DemoControls run={run} setState={setState} rate={snap.ngnPerGd} onRunAgent={runAgent} />}

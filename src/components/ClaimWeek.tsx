@@ -24,7 +24,7 @@ const when = (ms: number) => new Intl.DateTimeFormat('en-NG', { timeZone: 'Afric
 const naira = (n: number) => `₦${n.toLocaleString('en-US')}`
 const medal = (rank: number) => (rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : null)
 
-export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBuy }: {
+export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBuy, page = false }: {
   /** Changes whenever the account might have changed (a claim, a payment), to reload the card. */
   refreshKey: string
   claimerActive: boolean
@@ -34,6 +34,8 @@ export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBu
   onTurnOn: () => void
   /** Open the airtime sheet for this many naira. */
   onBuy?: (amountNgn: number) => void
+  /** On its own page: shown before the start too, with the board and rules open. */
+  page?: boolean
 }) {
   const router = useRouter()
   const [w, setW] = useState<ClaimWeekState | null>(null)
@@ -81,9 +83,9 @@ export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBu
     } finally { setBusy('') }
   }
 
-  if (!w || w.phase === 'soon') return null
+  if (!w) return page ? <p className="app-card p-6 text-sm text-ink/55">Loading Claim Week…</p> : null
   const credit = w.airtimeCreditNgn
-  if (w.phase === 'ended' && credit < 50) return null
+  if (!page && (w.phase === 'soon' || (w.phase === 'ended' && credit < 50))) return null
   const live = w.phase === 'live'
   const places = w.topPrizesNgn.length
   const last = w.lastWeek
@@ -96,7 +98,7 @@ export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBu
     <section className="app-card overflow-hidden" aria-label="Claim Week">
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 bg-forest px-5 py-4 text-cream sm:px-6">
         <div className="min-w-0">
-          <p className="text-[11px] font-bold tracking-[0.14em] text-crest uppercase">Claim Week · {live ? `ends ${when(w.weekEnd)}` : 'ended'}</p>
+          <p className="text-[11px] font-bold tracking-[0.14em] text-crest uppercase">Claim Week · {live ? `ends ${when(w.weekEnd)}` : w.phase === 'soon' ? `starts ${when(w.startAt)}` : 'ended'}</p>
           <h2 className="mt-1 text-lg font-bold tracking-tight sm:text-xl">Win from {naira(w.poolNgn)} of airtime and data 🎁</h2>
         </div>
         {live && <p className="text-xs font-bold text-cream/80">{done === 3 ? 'All 3 missions done 🎉' : `Today: ${done} of 3 missions`}</p>}
@@ -168,7 +170,7 @@ export function ClaimWeekCard({ refreshKey, claimerActive, claim, onTurnOn, onBu
         )}
         {credit > 0 && credit < 50 && <p className="text-xs text-ink/55">{naira(credit)} free airtime saved. Airtime and data start from ₦50, so it adds up with your next prize.</p>}
 
-        <details className="group rounded-2xl border border-forest/15">
+        <details open={page} className="group rounded-2xl border border-forest/15">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-bold text-forest">
             <span>Leaderboard, prizes and rules</span>
             <span aria-hidden="true" className="transition group-open:rotate-180">⌄</span>
@@ -224,5 +226,25 @@ function Row({ rank, name, days, me }: { rank: number; name: string; days: numbe
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <span className="shrink-0 font-semibold">{days} day{days === 1 ? '' : 's'}</span>
     </li>
+  )
+}
+
+/** The only Claim Week item on the dashboard: one slim line that opens the Claim Week page. */
+export function ClaimWeekLink({ refreshKey, onOpen }: { refreshKey: string; onOpen: () => void }) {
+  const [w, setW] = useState<ClaimWeekState | null>(null)
+  useEffect(() => { call<ClaimWeekState>('/api/claim-week').then(setW).catch(() => setW(null)) }, [refreshKey])
+  if (!w || (w.phase === 'ended' && w.airtimeCreditNgn < 50)) return null
+  const done = Number(w.today.claimed) + Number(w.today.practised) + Number(w.today.saved)
+  const note = w.phase === 'soon' ? `Starts ${when(w.startAt)}` : w.phase === 'ended' ? 'See your prizes' : done === 3 ? 'All 3 missions done 🎉' : `Today: ${done} of 3 missions`
+  return (
+    <a href="#week" onClick={(e) => { e.preventDefault(); onOpen() }}
+      className="flex min-w-0 items-center gap-3 rounded-2xl bg-forest px-4 py-3 text-cream transition hover:bg-forest-soft sm:px-5">
+      <span aria-hidden="true" className="text-xl">🎁</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm leading-snug font-bold">Claim Week: win from {naira(w.poolNgn)} of airtime and data</span>
+        <span className="block text-xs text-cream/70">{note}</span>
+      </span>
+      <span className="shrink-0 text-sm font-bold text-crest">Open <Icon name="arrow" className="inline h-4 w-4" /></span>
+    </a>
   )
 }
