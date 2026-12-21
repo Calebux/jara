@@ -19,7 +19,7 @@ import type { User } from './users'
 //     CLAIM_WEEK_STUDY_NOTES (default 3) notes that week shares it equally. A quick 5-question paper is
 //     enough, and saving a finished paper to the library is one tap and uses no AI. Only notes with some
 //     real text count (NOTE_MIN_CHARS).
-// Weeks run Saturday to Saturday at 1 PM Nigeria time (12:00 UTC, when the GoodDollar claim day resets).
+// Weeks run Monday to Monday at 1 PM Nigeria time (12:00 UTC, when the GoodDollar claim day resets).
 // Only claims people make from their own wallet count (self-claim.ts), never one Jara makes for them,
 // and everything is per GoodDollar identity, so two Jara accounts of one person are one entry.
 // Prizes are airtime credit (airtime-campaign.ts), worth their naira at the G$ price when they're added: they show in the Airtime jar, buy airtime and data
@@ -29,11 +29,11 @@ import type { User } from './users'
 
 const DAY = 86_400_000
 const WEEK = 7 * DAY
-/** Saturday 19 Dec 2026, 12:00 UTC (1 PM in Nigeria): weeks run from this, seven days at a time. */
-const ANCHOR = Date.parse('2026-12-19T12:00:00Z')
-const DEFAULT_START = '2026-12-19T12:00:00Z'
-/** Six full weeks, ending Saturday 30 Jan 2027. */
-const DEFAULT_END = '2027-01-30T12:00:00Z'
+/** Monday 21 Dec 2026, 12:00 UTC (1 PM in Nigeria): weeks run from this, seven days at a time. */
+const ANCHOR = Date.parse('2026-12-21T12:00:00Z')
+const DEFAULT_START = '2026-12-21T12:00:00Z'
+/** Six full weeks, ending Monday 1 Feb 2027. */
+const DEFAULT_END = '2027-02-01T12:00:00Z'
 /** How the top claimers' share of the pool is split, 1st to 5th (per thousand). */
 const TOP_SPLIT = [375, 250, 150, 125, 100]
 /** A note counts for Study once it has this much text. */

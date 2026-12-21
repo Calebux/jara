@@ -255,7 +255,7 @@ function Leaderboard({ w, onClose }: { w: ClaimWeekState; onClose: () => void })
 
           {w.phase === 'live' && <p className="text-sm font-bold text-forest">{w.winning.totalNgn > 0 ? `If the week ended now, you’d win ${naira(w.winning.totalNgn)} of airtime or data.` : 'Do today’s missions to get on the prize list.'}</p>}
 
-          <p className="text-[11px] leading-relaxed text-ink/50">GoodDollar-verified only, one entry per GoodDollar account. Only claims you make yourself count. Weeks run Saturday 1 PM to Saturday 1 PM (Nigeria time); a tie goes to whoever got there first; shared prizes are split equally. Prizes are free credit for airtime or data in Jara and can’t be withdrawn.</p>
+          <p className="text-[11px] leading-relaxed text-ink/50">GoodDollar-verified only, one entry per GoodDollar account. Only claims you make yourself count. Weeks run Monday 1 PM to Monday 1 PM (Nigeria time); a tie goes to whoever got there first; shared prizes are split equally. Prizes are free credit for airtime or data in Jara and can’t be withdrawn.</p>
         </div>
       </div>
     </div>
