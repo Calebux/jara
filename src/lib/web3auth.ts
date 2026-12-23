@@ -142,7 +142,8 @@ function restoredLogin(w3a: Web3AuthInstance): Promise<EIP1193Provider | null> {
     w3a.on?.('errored', fail)
     check()
   })
-  return restored
+  // Kept for the page's life: after a sign-out (wrong wallet) it must not hand back the old wallet.
+  return restored.then((p) => (p && w3a.connected ? p : null))
 }
 
 function readResume(): { action: ResumeAction; at: number } | null {
