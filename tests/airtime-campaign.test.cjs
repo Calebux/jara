@@ -299,6 +299,12 @@ test('a prize buys its full value in airtime: credit-paid airtime costs the plai
   const rest = await airtime(winner)
   const extra = await bills.prepareBill(winner, { kind: 'airtime', amountNgn: Math.floor(Number(rest) / 1e18 * 0.2) + 1, phone: '07036711383', network: 'mtn' })
   if (rest > 0n && 'action' in extra && extra.action.amountNgn >= 50) assert.equal(BigInt(extra.action.quoteWei), rest)
+  // General credit (a prize that can pay for electricity) works the same for a light bill.
+  const lit = await person()
+  await atomic((tx) => credit.addCredit(tx, { id: `prize-light:${lit.id}`, userId: lit.id, amountWei: parseEther(String(2000 / 0.2)), reason: 'prize', pool: 'any' }))
+  const light = await bills.prepareBill(lit, { kind: 'light', amountNgn: 2000, disco: 'abuja', meterNumber: '01590002389', meterType: 'prepaid' })
+  assert.ok('action' in light, JSON.stringify(light))
+  assert.equal(BigInt(light.action.quoteWei), await price.gdForNgnPlain(2000), 'a ₦2,000 electricity prize buys ₦2,000 of electricity')
   // No credit: the usual price.
   const other = await person()
   const normal = await bills.prepareBill(other, { kind: 'airtime', amountNgn: 500, phone: '07036711383', network: 'mtn' })

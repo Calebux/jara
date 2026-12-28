@@ -21,7 +21,7 @@ import { atomic } from './db'
 import { run } from './db'
 import { billPurchaseProblem, serverConfig, testNumbersAllowed } from './env'
 import { getJars, syncJars, withUserLock } from './jars'
-import { creditWei } from './credit'
+import { creditWei, poolsFor } from './credit'
 import { gdForNgn, gdForNgnPlain } from './price'
 import { getProviderByName, getTopupProvider, type TopupResult } from './providers'
 import { sendMessage } from './telegram'
@@ -97,14 +97,15 @@ export async function prepareBill(
 }
 
 /**
- * Airtime or data paid with free airtime credit (Claim Week prizes, the campaign's airtime) is Jara's own
- * money, so it costs the plain G$ price with no spread, and a winner can spend the whole prize. When the
- * credit falls just short (the G$ price moved since it was shown, by up to 2%), the purchase takes all of
- * it. Otherwise (credit well short, or another bill) the usual price applies and the wallet pays the rest.
+ * A bill paid with Jara credit (Claim Week prizes, the campaign's free airtime, other giveaways) is paid with
+ * Jara's own money, so it costs the plain G$ price with no spread, and a winner can spend the whole prize:
+ * airtime and data from airtime or general credit, electricity from general credit. When the credit falls
+ * just short (the G$ price moved since it was shown, by up to 2%), the purchase takes all of it. Otherwise
+ * (credit well short) the usual price applies and the wallet pays the rest.
  */
 async function prizeQuote(user: User, action: PendingAction): Promise<bigint | null> {
-  if (action.kind !== 'airtime' && action.kind !== 'data') return null
-  const [plain, credit] = await Promise.all([gdForNgnPlain(action.amountNgn), creditWei(user.id, undefined, 'airtime')])
+  const [plain, ...pools] = await Promise.all([gdForNgnPlain(action.amountNgn), ...poolsFor(action.kind).map((pool) => creditWei(user.id, undefined, pool))])
+  const credit = pools.reduce((sum, wei) => sum + wei, 0n)
   if (credit <= 0n || credit * 100n < plain * 98n) return null
   return credit < plain ? credit : plain
 }
