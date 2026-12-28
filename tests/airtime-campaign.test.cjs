@@ -78,19 +78,15 @@ async function boughtAt(user, at) {
 }
 const ngnWei = async (ngn) => ((await price.gdForNgn(ngn)) * 103n) / 100n
 
-test('Claim Week: the first week runs Monday 21 Dec to Wednesday 30 Dec (two days longer for the claim outage), then Wednesday to Wednesday, 1 PM Nigeria time, to 3 Feb', () => {
-  const first = { start: Date.parse('2026-12-21T12:00:00Z'), end: Date.parse('2026-12-30T12:00:00Z') }
-  for (const at of ['2026-12-21T12:00:00Z', '2026-12-28T12:00:00Z', '2026-12-30T11:59:59Z']) assert.deepEqual(claimWeek.weekOf(Date.parse(at)), first, at)
-  assert.deepEqual(claimWeek.weekOf(first.end - 1 + DAY), { start: first.end, end: first.end + 7 * DAY })
-  assert.deepEqual(claimWeek.weekOf(claimWeek.weekOf(first.end + HOUR).start - 1), first, 'last week, when week two starts, is the first week')
-  for (const at of [Date.parse('2026-12-30T12:00:00Z'), Date.parse('2027-01-20T08:00:00Z'), Date.parse('2027-02-03T11:59:59Z'), Date.now()]) {
-    if (at < first.end) continue
+test('Claim Week: weeks run Monday 1 PM to Monday 1 PM, Nigeria time, from 21 Dec 2026 for six weeks', () => {
+  for (const at of [Date.parse('2026-12-21T12:00:00Z'), Date.parse('2026-12-23T08:00:00Z'), Date.parse('2027-02-01T11:59:59Z'), Date.now()]) {
     const w = claimWeek.weekOf(at)
-    assert.equal(new Date(w.start).getUTCDay(), 3, 'starts on a Wednesday')
+    assert.equal(new Date(w.start).getUTCDay(), 1, 'starts on a Monday')
     assert.equal(new Date(w.start).getUTCHours(), 12, 'at 12:00 UTC, 1 PM in Nigeria')
     assert.equal(w.end - w.start, 7 * DAY)
     assert.ok(w.start <= at && at < w.end)
   }
+  assert.equal(claimWeek.weekOf(Date.parse('2026-12-21T11:59:59Z')).start, Date.parse('2026-12-14T12:00:00Z'))
 })
 
 test('Claim Week: a fixed ₦20,000 pool a week, split ₦8,000 top claimers / ₦4,000 shoppers / ₦4,000 streak / ₦4,000 study', () => {

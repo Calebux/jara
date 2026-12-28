@@ -19,9 +19,7 @@ import type { User } from './users'
 //     CLAIM_WEEK_STUDY_NOTES (default 3) notes that week shares it equally. A quick 5-question paper is
 //     enough, and saving a finished paper to the library is one tap and uses no AI. Only notes with some
 //     real text count (NOTE_MIN_CHARS).
-// Weeks run at 1 PM Nigeria time (12:00 UTC, when the GoodDollar claim day resets). The first week runs
-// Monday 21 Dec to Wednesday 30 Dec, nine days, because claims from people's own wallets mostly failed
-// from Monday 21 to Wednesday 23 Dec (fixed that afternoon); after it, weeks run Wednesday to Wednesday.
+// Weeks run Monday to Monday at 1 PM Nigeria time (12:00 UTC, when the GoodDollar claim day resets).
 // Only claims people make from their own wallet count (self-claim.ts), never one Jara makes for them,
 // and everything is per GoodDollar identity, so two Jara accounts of one person are one entry.
 // Prizes are airtime credit (airtime-campaign.ts), worth their naira at the G$ price when they're added: they show in the Airtime jar, buy airtime and data
@@ -31,13 +29,11 @@ import type { User } from './users'
 
 const DAY = 86_400_000
 const WEEK = 7 * DAY
-/** Monday 21 Dec 2026, 12:00 UTC (1 PM in Nigeria): the first week starts here. */
-const FIRST_START = Date.parse('2026-12-21T12:00:00Z')
-/** Wednesday 30 Dec 2026, 12:00 UTC: the first week ends here (two days longer, for the claim outage); weeks then run seven days at a time from it. */
-const ANCHOR = Date.parse('2026-12-30T12:00:00Z')
+/** Monday 21 Dec 2026, 12:00 UTC (1 PM in Nigeria): weeks run from this, seven days at a time. */
+const ANCHOR = Date.parse('2026-12-21T12:00:00Z')
 const DEFAULT_START = '2026-12-21T12:00:00Z'
-/** Six weeks, ending Wednesday 3 Feb 2027. */
-const DEFAULT_END = '2027-02-03T12:00:00Z'
+/** Six full weeks, ending Monday 1 Feb 2027. */
+const DEFAULT_END = '2027-02-01T12:00:00Z'
 /** How the top claimers' share of the pool is split, 1st to 5th (per thousand). */
 const TOP_SPLIT = [375, 250, 150, 125, 100]
 /** A note counts for Study once it has this much text. */
@@ -74,7 +70,6 @@ export function claimWeekConfig() {
 
 /** The week containing this time: [start, end). */
 export function weekOf(at: number) {
-  if (at >= FIRST_START && at < ANCHOR) return { start: FIRST_START, end: ANCHOR }
   const n = Math.floor((at - ANCHOR) / WEEK)
   const start = ANCHOR + n * WEEK
   return { start, end: start + WEEK }
@@ -97,7 +92,7 @@ export interface Player {
   rank: number
   root: string
   name: string
-  /** Days they claimed their own G$ this week (up to 9 in the first week, 7 after). */
+  /** Days they claimed their own G$ this week. */
   days: number
   /** Longest run of days in a row they claimed. */
   streak: number
@@ -169,7 +164,7 @@ export async function players(week: { start: number; end: number }): Promise<Pla
       streak = Math.max(streak, run_)
     }
     const address = getAddress(root)
-    return { root: address, name: boardName(p.name, address), days: Math.min(Math.round((week.end - week.start) / DAY), days.length), streak, spends: p.spends, papers: p.papers, notes: p.notes, last: p.last || Infinity }
+    return { root: address, name: boardName(p.name, address), days: Math.min(7, days.length), streak, spends: p.spends, papers: p.papers, notes: p.notes, last: p.last || Infinity }
   })
   list.sort((a, b) => b.days - a.days || a.last - b.last || a.root.localeCompare(b.root))
   return list.map((p, i) => ({ rank: i + 1, root: p.root, name: p.name, days: p.days, streak: p.streak, spends: p.spends, papers: p.papers, notes: p.notes }))
