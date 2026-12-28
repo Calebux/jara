@@ -28,6 +28,15 @@ export async function ngnPerGd(): Promise<number> {
 }
 
 /** G$ (wei) needed to pay a naira amount, including the spread that covers swap + fees. */
+/**
+ * Naira of airtime or data that this much G$ of credit can buy: a purchase charges the price spread on top
+ * (gdForNgn), and 1% is kept in hand in case the G$ price moves before they pay. Offering the plain naira
+ * value made a "buy all of it" purchase cost a few hundred G$ more than the credit, which then failed.
+ */
+export function buyableNgn(gd: number, rate: number): number {
+  return Math.max(0, Math.floor((gd * rate) / ((1 + serverConfig().pricing.spreadBps / 10_000) * 1.01)))
+}
+
 export async function gdForNgn(ngn: number): Promise<bigint> {
   const rate = await ngnPerGd()
   const gd = (ngn / rate) * (1 + serverConfig().pricing.spreadBps / 10_000)

@@ -4,7 +4,7 @@ import { airtimeWei, CampaignError, grantAirtimeCredit, granted, selfClaimedPeri
 import { creditWei } from './credit'
 import { run } from './db'
 import { lastExamTopic } from './exams'
-import { ngnPerGd } from './price'
+import { buyableNgn, ngnPerGd } from './price'
 import type { User } from './users'
 
 // Claim Week, Jara's weekly bounty: one fixed prize pool a week (CLAIM_WEEK_POOL_NGN, default ₦20,000 of
@@ -318,7 +318,7 @@ export async function claimWeekState(user: User, now = Date.now()): Promise<Clai
     winning: root ? prizesFor(list, root) : { top: null, spenderNgn: 0, streakNgn: 0, studyNgn: 0, totalNgn: 0 },
     claimedToday: claimed,
     lastWeek,
-    airtimeCreditNgn: Math.floor(Number(formatEther(credit)) * rate),
+    airtimeCreditNgn: buyableNgn(Number(formatEther(credit)), rate),
   }
 }
 

@@ -59,7 +59,8 @@ test('the welcome airtime is given once per GoodDollar identity, as airtime-only
   assert.equal(s.practiceDone, false)
   await run("INSERT INTO ai_runs (user_id, tool, input, output, cost_gd, demo, created_at) VALUES (?, 'exam', 'JAMB: Biology', '{}', 50, 0, ?)", [a.id, Date.now()])
   assert.equal((await campaign.campaignState(a)).practiceDone, true)
-  assert.equal(s.airtimeCreditNgn, Math.floor((Number(WELCOME) / 1e18) * 0.2))
+  assert.equal(s.airtimeCreditNgn, price.buyableNgn(Number(WELCOME) / 1e18, 0.2))
+  assert.ok(s.airtimeCreditNgn >= 100, 'the ₦100 welcome buys ₦100 of airtime')
   assert.equal((await run("SELECT COUNT(*) AS n FROM activity WHERE user_id = ? AND title LIKE '%free airtime added%'", [a.id])).rows[0].n, 1)
   // Not before G$ is on.
   await assert.rejects(campaign.grantWelcome(await person({ connected: false })), (err) => err instanceof campaign.CampaignError && err.status === 403)
@@ -279,4 +280,18 @@ test('the campaign has dates, stops when the treasury can’t cover it, and hold
 after(() => {
   db().then((client) => client.close()).catch(() => {})
   rmSync(directory, { recursive: true, force: true })
+})
+
+test('“Buy airtime or data” offers only what the prize credit can pay for in full (the price spread included)', async () => {
+  const winner = await person()
+  // A prize credit worth about ₦5,560 at the plain G$ price, like the winner who couldn't buy ₦5,550.
+  const prizeWei = parseEther(String(5560 / 0.2))
+  await campaign.grantAirtimeCredit(winner, `claimweek-top:${winner.rootAddress}:test`, prizeWei, 'Claim Week prize: test', 'prize')
+  const plainNgn = Math.floor((Number(prizeWei) / 1e18) * 0.2)
+  assert.ok((await price.gdForNgn(Math.floor(plainNgn / 50) * 50)) > prizeWei, 'the old offer (₦5,550) cost more than the credit')
+  const offered = Math.floor((await campaign.campaignState(winner)).airtimeCreditNgn / 50) * 50
+  assert.ok(offered >= 5000 && offered < 5550, `offered ₦${offered}`)
+  const cost = await price.gdForNgn(offered)
+  assert.ok(cost <= prizeWei)
+  assert.deepEqual(await spend.spendGd(winner, cost, { id: `${winner.id}:buy-prize`, jar: 'airtime' }), { hash: '' }, 'paid from the prize credit alone')
 })
