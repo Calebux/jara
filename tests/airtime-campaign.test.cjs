@@ -9,7 +9,7 @@ const { parseEther } = require('viem')
 const directory = mkdtempSync(path.join(tmpdir(), 'jara-airtime-campaign-'))
 const HOUR = 3_600_000
 Object.assign(process.env, {
-  DATABASE_URL: `file:${directory}/test.db`, CHAIN_MODE: 'mock', TOPUP_PROVIDER: 'mock', GD_NGN_RATE: '0.2',
+  DATABASE_URL: `file:${directory}/test.db`, CHAIN_MODE: 'mock', TOPUP_PROVIDER: 'mock', DEMO_BILLS: 'true', GD_NGN_RATE: '0.2',
   CLAIM_WEEK_START_AT: String(Date.now() - 60 * 24 * HOUR), CLAIM_WEEK_END_AT: String(Date.now() + 30 * 24 * HOUR),
   AIRTIME_CAMPAIGN_START_AT: String(Date.now() - HOUR), AIRTIME_CAMPAIGN_END_AT: String(Date.now() + 30 * 24 * HOUR),
 })
@@ -59,8 +59,7 @@ test('the welcome airtime is given once per GoodDollar identity, as airtime-only
   assert.equal(s.practiceDone, false)
   await run("INSERT INTO ai_runs (user_id, tool, input, output, cost_gd, demo, created_at) VALUES (?, 'exam', 'JAMB: Biology', '{}', 50, 0, ?)", [a.id, Date.now()])
   assert.equal((await campaign.campaignState(a)).practiceDone, true)
-  assert.equal(s.airtimeCreditNgn, price.buyableNgn(Number(WELCOME) / 1e18, 0.2))
-  assert.ok(s.airtimeCreditNgn >= 100, 'the ₦100 welcome buys ₦100 of airtime')
+  assert.equal(s.airtimeCreditNgn, Math.floor((Number(WELCOME) / 1e18) * 0.2))
   assert.equal((await run("SELECT COUNT(*) AS n FROM activity WHERE user_id = ? AND title LIKE '%free airtime added%'", [a.id])).rows[0].n, 1)
   // Not before G$ is on.
   await assert.rejects(campaign.grantWelcome(await person({ connected: false })), (err) => err instanceof campaign.CampaignError && err.status === 403)
@@ -282,16 +281,26 @@ after(() => {
   rmSync(directory, { recursive: true, force: true })
 })
 
-test('“Buy airtime or data” offers only what the prize credit can pay for in full (the price spread included)', async () => {
+test('a prize buys its full value in airtime: credit-paid airtime costs the plain G$ price, no spread', async () => {
+  const bills = require('../src/lib/bills.ts')
   const winner = await person()
   // A prize credit worth about ₦5,560 at the plain G$ price, like the winner who couldn't buy ₦5,550.
   const prizeWei = parseEther(String(5560 / 0.2))
   await campaign.grantAirtimeCredit(winner, `claimweek-top:${winner.rootAddress}:test`, prizeWei, 'Claim Week prize: test', 'prize')
-  const plainNgn = Math.floor((Number(prizeWei) / 1e18) * 0.2)
-  assert.ok((await price.gdForNgn(Math.floor(plainNgn / 50) * 50)) > prizeWei, 'the old offer (₦5,550) cost more than the credit')
   const offered = Math.floor((await campaign.campaignState(winner)).airtimeCreditNgn / 50) * 50
-  assert.ok(offered >= 5000 && offered < 5550, `offered ₦${offered}`)
-  const cost = await price.gdForNgn(offered)
-  assert.ok(cost <= prizeWei)
-  assert.deepEqual(await spend.spendGd(winner, cost, { id: `${winner.id}:buy-prize`, jar: 'airtime' }), { hash: '' }, 'paid from the prize credit alone')
+  assert.equal(offered, 5550, 'the button offers the whole prize')
+  const prepared = await bills.prepareBill(winner, { kind: 'airtime', amountNgn: offered, phone: '07036711383', network: 'mtn' })
+  assert.ok('action' in prepared, JSON.stringify(prepared))
+  const quote = BigInt(prepared.action.quoteWei)
+  assert.equal(quote, await price.gdForNgnPlain(offered))
+  assert.ok(quote < await price.gdForNgn(offered), 'no spread on a prize')
+  assert.deepEqual(await spend.spendGd(winner, quote, { id: `${winner.id}:buy-prize`, jar: 'airtime' }), { hash: '' }, 'paid from the prize credit alone')
+  // Typing slightly more than the prize (price moved) still uses all of it instead of failing.
+  const rest = await airtime(winner)
+  const extra = await bills.prepareBill(winner, { kind: 'airtime', amountNgn: Math.floor(Number(rest) / 1e18 * 0.2) + 1, phone: '07036711383', network: 'mtn' })
+  if (rest > 0n && 'action' in extra && extra.action.amountNgn >= 50) assert.equal(BigInt(extra.action.quoteWei), rest)
+  // No credit: the usual price.
+  const other = await person()
+  const normal = await bills.prepareBill(other, { kind: 'airtime', amountNgn: 500, phone: '07036711383', network: 'mtn' })
+  assert.equal(BigInt(normal.action.quoteWei), await price.gdForNgn(500))
 })

@@ -3,7 +3,7 @@ import { gdBalance, publicClient, treasuryAddress } from './chain'
 import { addCredit, creditWei, outstandingCreditWei } from './credit'
 import { atomic, run } from './db'
 import { serverConfig } from './env'
-import { buyableNgn, gdForNgn, ngnPerGd } from './price'
+import { gdForNgn, ngnPerGd } from './price'
 import { CAMPAIGN_DEFAULT_END, CAMPAIGN_DEFAULT_START, WELCOME_NGN } from './airtime-campaign-dates'
 import { flowAllocation, readFlowSnapshot } from './flowstate'
 import type { User } from './users'
@@ -158,7 +158,7 @@ export async function campaignState(user: User): Promise<CampaignState> {
     // A failed read shows the send button; the grant itself checks again.
     voteRequired: phase === 'live' && root && !welcomeDone ? await needsVote(user).catch(() => false) : false,
     airtimeCreditGd: creditGd,
-    airtimeCreditNgn: buyableNgn(creditGd, rate),
+    airtimeCreditNgn: Math.floor(creditGd * rate),
   }
 }
 
