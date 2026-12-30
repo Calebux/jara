@@ -15,6 +15,7 @@ import {
   type Network,
 } from './catalog'
 import { CELOSCAN_TX } from './chain'
+import { readRefund, refundText } from './refund-text'
 import { refundPayment, spendGd } from './spend'
 import { moneyRequest } from './money-request'
 import { atomic } from './db'
@@ -36,6 +37,9 @@ export interface BillResult {
   txHash?: string
   explorerUrl?: string
 }
+
+/** Celoscan page of a refund sent to a wallet. Credit refunds have no transaction. */
+const refundLink = (hash: unknown) => (hash && serverConfig().chain.mode === 'celo' ? CELOSCAN_TX(String(hash)) : undefined)
 
 const allowTestNumbers = () => testNumbersAllowed()
 
@@ -229,11 +233,11 @@ export async function payBill(user: User, action: PendingAction): Promise<BillRe
         const refundHash = await refundPayment(user, request.id)
         // A purchase paid with Jara credit is refunded as credit (no transaction to link to). One paid
         // partly with credit sends the wallet part back to the wallet and the rest back to credit.
-        const toCredit = !refundHash
-        const creditBack = BigInt(String((await run('SELECT credit_wei FROM payments WHERE id = ?', [request.id])).rows[0]?.credit_wei ?? '0'))
-        await run(`INSERT OR IGNORE INTO activity(user_id, type, jar, amount_wei, tx_hash, status, title, operation_id, created_at) VALUES (?, 'refund', ?, ?, ?, 'done', ?, ?, ?)`, [user.id, action.kind, data.amount, refundHash || null, toCredit ? `Refunded G$ ${formatEther(needed)} to your Jara credit` : `Refunded G$ ${formatEther(needed)}`, `refund:${request.id}`, Date.now()])
-        await updateActivity(activityId, { status: 'failed', title: `Failed: ${title}`, detail: toCredit ? 'Refunded to your Jara credit.' : creditBack > 0n ? `G$ refund confirmed to the original funding wallet, and G$ ${formatEther(creditBack)} back to your Jara credit.` : 'G$ refund confirmed to the original funding wallet.' })
-        return request.finish({ ok: false, message: toCredit ? `The bill was declined. Your G$ ${formatEther(needed)} is back in your Jara credit.` : `The bill was declined. Your G$ ${formatEther(needed)} refund is confirmed to the wallet that paid.` })
+        const payment = (await run('SELECT source, refund_address, credit_wei, airtime_credit_wei FROM payments WHERE id = ?', [request.id])).rows[0]
+        const refund = refundText(readRefund(payment, needed))
+        await run(`INSERT OR IGNORE INTO activity(user_id, type, jar, amount_wei, tx_hash, status, title, operation_id, created_at) VALUES (?, 'refund', ?, ?, ?, 'done', ?, ?, ?)`, [user.id, action.kind, data.amount, refundHash || null, refund.title, `refund:${request.id}`, Date.now()])
+        await updateActivity(activityId, { status: 'failed', title: `Failed: ${title}`, detail: refund.detail })
+        return request.finish({ ok: false, message: `The bill was declined. ${refund.detail}`, explorerUrl: refundLink(refundHash) })
       } catch (err) {
         console.warn('[bills] refund still pending', request.id, err instanceof Error ? err.message : err)
         return { ok: false, pending: true, message: 'The bill was declined. Your refund is still pending; Jara will keep checking it.' }
@@ -280,8 +284,9 @@ export async function settlePendingBills(onlyReference?: string, onlyUserId?: st
 
 /** Tell the person how a bill ended, once (in the app and on Telegram). */
 async function notifyBillOutcome(user: User, activityId: number) {
-  const activity = (await run('SELECT title, detail FROM activity WHERE id = ?', [activityId])).rows[0]
-  const text = `${activity.title}${activity.detail ? ` — ${activity.detail}` : ''}`
+  const activity = (await run("SELECT a.title, a.detail, p.refund_hash FROM activity a LEFT JOIN payments p ON p.id = a.operation_id AND p.status = 'refunded' WHERE a.id = ?", [activityId])).rows[0]
+  const link = refundLink(activity.refund_hash)
+  const text = `${activity.title}${activity.detail ? ` — ${activity.detail}` : ''}${link ? `\n\nSee the refund: ${link}` : ''}`
   const notify = await atomic(async (tx) => {
     const claimed = await tx.execute({ sql: 'INSERT OR IGNORE INTO bill_notices(activity_id, created_at) VALUES (?, ?)', args: [activityId, Date.now()] })
     if (!claimed.rowsAffected) return false

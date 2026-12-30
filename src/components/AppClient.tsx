@@ -1097,7 +1097,7 @@ function Dashboard({ state, setState, flash, onProfile }: { state: State; setSta
               <StreakBanner streak={state.campusStreak} />
               <BalanceBar state={state} onProfile={onProfile} onPay={state.config.billsLive ? () => setPaying(true) : undefined} />
               <section className="app-card">
-                <JarShelf jars={snap.jars} onEdit={setEditing} />
+                <JarShelf jars={snap.jars} freeAirtimeGd={snap.airtimeCreditGd ?? 0} ngnPerGd={snap.ngnPerGd} onEdit={setEditing} />
                 <BudgetTransfer state={state} setState={setState} flash={flash} />
               </section>
               <section className="app-card overflow-hidden">
@@ -1196,7 +1196,9 @@ function AgentPanel({ state, busy, onRun, lastSteps }: { state: State; busy: boo
   )
 }
 
-function JarShelf({ jars, onEdit }: { jars: JarView[]; onEdit: (j: JarView) => void }) {
+function JarShelf({ jars, freeAirtimeGd, ngnPerGd, onEdit }: { jars: JarView[]; freeAirtimeGd: number; ngnPerGd: number; onEdit: (j: JarView) => void }) {
+  // Free airtime is held by Jara, apart from the jar's own G$, so it gets its own line.
+  const freeAirtimeNgn = Math.floor(freeAirtimeGd * ngnPerGd)
   return (
     <div className="p-5 sm:p-6">
       <div className="flex items-start justify-between gap-3">
@@ -1205,11 +1207,12 @@ function JarShelf({ jars, onEdit }: { jars: JarView[]; onEdit: (j: JarView) => v
       </div>
       <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {jars.map((j) => (
-          <button key={j.kind} onClick={() => onEdit(j)} className={`jar-budget jar-budget-${j.kind} group`} aria-label={`Edit ${j.label} jar, G$ ${gdFmt(j.balanceGd)}`}>
+          <button key={j.kind} onClick={() => onEdit(j)} className={`jar-budget jar-budget-${j.kind} group`} aria-label={`Edit ${j.label} jar, G$ ${gdFmt(j.balanceGd)}${j.kind === 'airtime' && freeAirtimeNgn > 0 ? `, plus ${formatNgn(freeAirtimeNgn)} free airtime` : ''}`}>
             <div className="flex items-center justify-between"><span className="text-xs font-bold">{j.label === 'AI' ? 'Jara AI' : j.label}</span><span className="text-ink/35 transition group-hover:text-forest">↗</span></div>
             <div className="flex justify-center py-4"><Jar pct={j.pct} color={JAR_COLOR[j.kind]} lid={JAR_LID[j.kind]} className="h-[92px] transition group-hover:-translate-y-1" label={{ icon: JAR_ICON[j.kind], text: j.label }} /></div>
             <p className="text-base font-bold tracking-tight tabular-nums">G$ {gdFmt(j.balanceGd)}</p>
             <p className="mt-0.5 text-[11px] text-ink/50">≈ {formatNgn(j.balanceNgn)}</p>
+            {j.kind === 'airtime' && freeAirtimeNgn > 0 && <p className="mt-0.5 text-[11px] font-bold text-forest">+ {formatNgn(freeAirtimeNgn)} free airtime</p>}
             <div className="mt-3 h-1 overflow-hidden rounded-full bg-ink/8"><div className="h-full rounded-full bg-forest/60" style={{ width: `${Math.max(0, Math.min(j.pct, 100))}%` }} /></div>
             <p className="mt-2 text-[10px] leading-relaxed text-ink/55">{j.kind === 'ai' ? 'For ideas & answers' : j.dueAt ? `Due ${new Date(j.dueAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' })}` : j.autoPay ? 'Automatic payments on' : 'Set a goal →'}</p>
           </button>
@@ -2447,7 +2450,7 @@ function PayBillSheet({
   const [plan, setPlan] = useState('')
   const [review, setReview] = useState<{ id: string; summary: string; gd: number; amountNgn: number } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [done, setDone] = useState<string | null>(null)
+  const [done, setDone] = useState<{ text: string; explorerUrl?: string } | null>(null)
   const field = 'w-full rounded-xl border border-ink/15 bg-white px-4 py-3 text-sm font-medium outline-none focus:border-forest'
   const presets = kind === 'light' ? [1000, 2000, 3000, 5000] : [100, 200, 500, 1000]
   const value = custom ? Number(custom) : amount
@@ -2505,8 +2508,8 @@ function PayBillSheet({
 
   const decide = (confirm: boolean) =>
     act(confirm ? 'pay' : 'cancel', async () => {
-      const send = () => api<{ reply: { text: string } }>('/api/bills', { action: confirm ? 'confirm' : 'cancel', actionId: review?.id, response: 'compact' })
-      let r: { reply: { text: string } }
+      const send = () => api<{ reply: { text: string; explorerUrl?: string } }>('/api/bills', { action: confirm ? 'confirm' : 'cancel', actionId: review?.id, response: 'compact' })
+      let r: { reply: { text: string; explorerUrl?: string } }
       try {
         r = await send()
       } catch (err) {
@@ -2521,7 +2524,7 @@ function PayBillSheet({
         setReview(null)
         return
       }
-      setDone(r.reply.text)
+      setDone(r.reply)
     })
 
   const canReview =
@@ -2539,7 +2542,8 @@ function PayBillSheet({
 
         {done ? (
           <div className="grid gap-4 p-6">
-            <p className="text-base leading-snug font-semibold whitespace-pre-wrap">{done}</p>
+            <p className="text-base leading-snug font-semibold whitespace-pre-wrap">{done.text}</p>
+            {done.explorerUrl && <a href={done.explorerUrl} target="_blank" rel="noreferrer" className="text-sm font-semibold text-forest underline">See the transaction</a>}
             <button onClick={onClose} className="app-button justify-center bg-forest text-cream hover:bg-forest-soft disabled:opacity-60">Close</button>
           </div>
         ) : review ? (
@@ -2827,7 +2831,7 @@ function AgentLog({ items, chainMode }: { items: Activity[]; chainMode: string }
                     <>
                       {' · '}
                       <a href={`https://celoscan.io/tx/${a.txHash}`} target="_blank" rel="noreferrer" className="underline">
-                        receipt
+                        {a.type === 'refund' ? 'see refund' : a.type === 'pay' && a.status === 'failed' ? 'original payment' : 'receipt'}
                       </a>
                     </>
                   )}
