@@ -261,7 +261,7 @@ test('J-01: a purchase already charged when the mode changes is refunded, never 
   try {
     const result = await bills.payBill(user, prepared.action)
     assert.equal(result.ok, false)
-    assert.match(result.message, /refund is confirmed/)
+    assert.match(result.message, /is back in your Jara wallet/)
     assert.equal(delivered, 0)
     assert.equal(await chain.gdBalance(user.agentAddress), gd(1000))
   } finally { spend.spendGd = charge; mock.buyAirtime = buy; Object.assign(process.env, before) }

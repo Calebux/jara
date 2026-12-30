@@ -99,7 +99,7 @@ test('refund failure stays pending; recovery returns funds once', async () => {
   assert.equal(await chain.gdBalance(user.agentAddress), amount(900))
   const result = await bills.payBill(user, action)
   assert.equal(result.ok, false)
-  assert.match(result.message, /refund is confirmed/)
+  assert.match(result.message, /is back in your Jara wallet/)
   await bills.payBill(user, action)
   assert.equal(await chain.gdBalance(user.agentAddress), amount(1000))
   assert.equal(await balance(user, 'airtime'), amount(1000))

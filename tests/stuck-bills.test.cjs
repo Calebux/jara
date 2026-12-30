@@ -79,7 +79,7 @@ test('refund returns the G$ once and tells the person', async () => {
   await age(activityId)
   const result = await bills.resolveStuckBill(activityId, 'refund')
   assert.equal(result.ok, false) // a refunded bill is not a successful purchase
-  assert.match(result.message, /declined/)
+  assert.match(result.message, /declined\. G\$ 100 is back in your Jara wallet \(0x/)
   assert.equal(await status(activityId), 'failed')
   assert.equal(await chain.gdBalance(user.agentAddress), amount(1000))
   assert.equal(await airtime(user), amount(1000))
